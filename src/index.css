@@ -1,0 +1,316 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Manrope";
+  src: url("/fonts/Manrope-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Manrope";
+  src: url("/fonts/Manrope-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Manrope";
+  src: url("/fonts/Manrope-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Manrope";
+  src: url("/fonts/Manrope-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Manrope";
+  src: url("/fonts/Manrope-ExtraBold.ttf") format("truetype");
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@layer base {
+  :root {
+    --suryoday-navy: #131b70;
+    --suryoday-navy-dark: #0a2e6e;
+    --suryoday-navy-hover: #082458;
+    --suryoday-blue: #1d6cf2;
+    --suryoday-sky: #4eb8ff;
+    --suryoday-orange: #ff6b00;
+    --suryoday-green: #0d8a4e;
+    --apk-canvas: #f7f9fc;
+    --apk-border: #d9e2f1;
+    --apk-border-soft: #eef2f8;
+    --apk-muted: #64759a;
+    --apk-subtext: #475467;
+    --target-size: 24px;
+  }
+
+  @media (pointer: coarse) {
+    :root {
+      --target-size: 44px;
+    }
+  }
+
+  html {
+    scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  body {
+    font-family: "Manrope", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    overflow-wrap: break-word;
+    background-color: #f7f9fc;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  @media (min-width: 640px) {
+    body {
+      background: linear-gradient(172deg, #ec8c74 0%, #b8618e 36%, #5e3da8 72%, #2b1a9b 100%);
+      background-attachment: fixed;
+    }
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  p, li {
+    text-wrap: pretty;
+  }
+
+  button,
+  select,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+    font: inherit;
+    font-size: max(0.875rem, 1em);
+  }
+
+  :where(button, select, input:not([type="checkbox"], [type="radio"], [type="range"])) {
+    min-block-size: var(--target-size);
+  }
+
+  :focus-visible {
+    outline: 2px solid #1d6cf2;
+    outline-offset: 2px;
+  }
+}
+
+/* APK-matched UI system preserving Suryoday colors & onboarding flow */
+@layer components {
+  .apk-screen {
+    min-height: 100%;
+    flex: 1;
+    background-color: var(--apk-canvas);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .apk-card {
+    border-radius: 1rem;
+    border: 1px solid #d9e2f1;
+    background-color: #ffffff;
+    padding: 1.125rem;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  }
+
+  .apk-card-compact {
+    border-radius: 1rem;
+    border: 1px solid #dee7f6;
+    background-color: #ffffff;
+    padding: 0.875rem 1rem;
+  }
+
+  .apk-eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.1px;
+    text-transform: uppercase;
+    color: #131b70;
+  }
+
+  .apk-title {
+    font-size: 18px;
+    font-weight: 800;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
+    color: #0f172a;
+  }
+
+  .apk-subtitle {
+    font-size: 12.5px;
+    line-height: 18px;
+    color: #64759a;
+  }
+
+  .apk-field {
+    width: 100%;
+    height: 48px;
+    min-height: 48px;
+    border-radius: 0.75rem;
+    border: 1px solid #d9e2f1;
+    background-color: #f7f9fc;
+    padding: 0 0.875rem;
+    font-size: 14px;
+    font-weight: 500;
+    color: #0f172a;
+    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .apk-field::placeholder {
+    color: #94a3b8;
+    font-weight: 400;
+  }
+
+  .apk-field:focus {
+    outline: none;
+    background-color: #ffffff;
+    border-color: #1d6cf2;
+    box-shadow: 0 0 0 3px rgba(29, 108, 242, 0.12);
+  }
+
+  .apk-field:disabled {
+    background-color: #f1f5f9;
+    color: #64759a;
+    cursor: not-allowed;
+  }
+
+  .apk-cta-dock {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    margin-top: auto;
+    border-top: 1px solid #d9e2f1;
+    background-color: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+    padding: 0.875rem 1rem calc(0.875rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .apk-btn-primary {
+    width: 100%;
+    min-height: 48px;
+    padding: 0.75rem 1.25rem;
+    border-radius: 0.875rem;
+    background-color: #0a2e6e;
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    box-shadow: 0 6px 16px rgba(10, 46, 110, 0.16);
+    transition: background-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+    cursor: pointer;
+  }
+
+  .apk-btn-primary:hover:not(:disabled) {
+    background-color: #082458;
+  }
+
+  .apk-btn-primary:active:not(:disabled) {
+    transform: scale(0.99);
+  }
+
+  .apk-btn-primary:disabled {
+    background-color: #cbd5e1;
+    color: #64748b;
+    box-shadow: none;
+    cursor: not-allowed;
+  }
+
+  .apk-icon-circle {
+    width: 34px;
+    height: 34px;
+    border-radius: 9999px;
+    border: 1px solid #d5e4ff;
+    background-color: #eef4ff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .apk-icon-circle-green {
+    width: 34px;
+    height: 34px;
+    border-radius: 9999px;
+    border: 1px solid #b8f0cb;
+    background-color: #effff4;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .apk-callout-info {
+    border-radius: 0.875rem;
+    border: 1px solid #dbeafe;
+    background-color: #f6faff;
+    padding: 0.75rem 0.875rem;
+  }
+
+  .apk-callout-success {
+    border-radius: 0.875rem;
+    border: 1px solid #bbf7d0;
+    background-color: #eaf7ec;
+    padding: 0.75rem 0.875rem;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom Range Slider matching Figma / APK proportion */
+input[type="range"].suryoday-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 9999px;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].suryoday-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 5px solid #0a2e6e;
+  box-shadow: 0 2px 6px rgba(10, 46, 110, 0.25);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+input[type="range"].suryoday-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+}
+
+input[type="range"].suryoday-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 5px solid #0a2e6e;
+  box-shadow: 0 2px 6px rgba(10, 46, 110, 0.25);
+  cursor: pointer;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
