@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, FlipHorizontal2, Loader2, MapPin, RefreshCw, Upload, X } from 'lucide-react';
+import { Camera, FlipHorizontal2, Loader2, MapPin, RefreshCw, X } from 'lucide-react';
 import { acquireCameraStream, releaseStreamTracks } from '../../utils/cameraStream';
 
 interface CameraCaptureModalProps {
@@ -238,7 +238,7 @@ const CameraCaptureModalInner: React.FC<CameraCaptureModalProps> = ({
   const handleSnap = async () => {
     const video = videoRef.current;
     if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
-      setUploadError('Camera is still initializing. Wait a second or use Upload Photo below.');
+      setUploadError('Camera is still initializing. Please wait a second and try again.');
       return;
     }
     setUploadError('');
@@ -254,7 +254,7 @@ const CameraCaptureModalInner: React.FC<CameraCaptureModalProps> = ({
       setCapturedBlob(blob);
       setSafePreview(URL.createObjectURL(blob));
     } catch {
-      setUploadError('Unable to capture frame from camera. Try Retake or Upload Photo.');
+      setUploadError('Unable to capture frame from camera. Please try again.');
     }
   };
 
@@ -309,7 +309,7 @@ const CameraCaptureModalInner: React.FC<CameraCaptureModalProps> = ({
       setCapturedBlob(blob);
       setSafePreview(URL.createObjectURL(blob));
     } catch {
-      setUploadError('Unable to generate capture preview. Please use Upload Photo.');
+      setUploadError('Unable to generate capture preview. Please try again.');
     }
   };
 
@@ -551,17 +551,6 @@ const CameraCaptureModalInner: React.FC<CameraCaptureModalProps> = ({
                   />
                 </label>
               )}
-
-              <label className="flex-1 min-h-11 py-2.5 rounded-xl border border-[#D9E2F1] bg-[#F7F9FC] hover:bg-slate-100 text-[#0F172A] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer">
-                <Upload className="w-4 h-4" />
-                Upload Photo
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleFileFallback}
-                  className="sr-only"
-                />
-              </label>
             </div>
           ) : (
             <div className="flex items-center gap-2.5">

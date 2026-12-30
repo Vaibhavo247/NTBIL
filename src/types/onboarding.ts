@@ -68,6 +68,13 @@ export interface OtpFieldState {
   verified: boolean;
 }
 
+export interface FaceAuthState {
+  verified: boolean;
+  txnId: string;
+  mode?: 'native-rd' | 'sandbox';
+  verifiedAt?: string;
+}
+
 export interface PersonAddress {
   line1: string;
   line2: string;
@@ -79,6 +86,8 @@ export interface PersonAddress {
 export interface PersonKycProfile {
   aadhaarConsent: boolean;
   aadhaar: OtpFieldState;
+  aadhaarAuthMethod?: 'otp' | 'face';
+  faceAuth?: FaceAuthState;
   panNumber: string;
   panVerified: boolean;
   name: string;
@@ -147,6 +156,8 @@ export interface OnboardingState {
   // Screen 2 & 3: Applicant KYC & Address
   aadhaarConsent: boolean;
   aadhaar: OtpFieldState;
+  aadhaarAuthMethod?: 'otp' | 'face';
+  faceAuth?: FaceAuthState;
   panNumber: string;
   panVerified: boolean;
   applicantName: string;
@@ -227,7 +238,24 @@ export interface OnboardingState {
   aocpv?: AocpvDetails;
   downsizeDetails?: DownsizeDetails;
   bmDecision?: BmDecisionDetails | null;
+  videoPd?: VideoPdState | null;
   stageNotice?: StageSendBackNotice | null;
+}
+
+export interface VideoPdState {
+  completed: boolean;
+  completedAt?: string;
+  conductedBy?: string;
+  remarks?: string;
+  gpsLat?: number | null;
+  gpsLng?: number | null;
+  videoUrl?: string;
+  durationSec?: number;
+  checklist?: {
+    identityConfirmed: boolean;
+    termsExplained: boolean;
+    businessConfirmed: boolean;
+  };
 }
 
 export interface BmDecisionDetails {
@@ -315,6 +343,7 @@ export interface ApplicationSummary {
 export interface ApplicationStatusCounts {
   ALL: number;
   DRAFT: number;
+  IN_PROGRESS?: number;
   PRE_APPROVED: number;
   PENDING_AOCPV: number;
   PENDING_BM: number;
@@ -507,6 +536,11 @@ const emptyOtp = (): OtpFieldState => ({
   verified: false,
 });
 
+const emptyFaceAuth = (): FaceAuthState => ({
+  verified: false,
+  txnId: '',
+});
+
 const emptyAddress = (): PersonAddress => ({
   line1: '',
   line2: '',
@@ -526,6 +560,8 @@ export const createEmptyOnboardingState = (): OnboardingState => ({
 
   aadhaarConsent: false,
   aadhaar: emptyOtp(),
+  aadhaarAuthMethod: 'face',
+  faceAuth: emptyFaceAuth(),
   panNumber: '',
   panVerified: false,
   applicantName: '',
@@ -541,6 +577,8 @@ export const createEmptyOnboardingState = (): OnboardingState => ({
     email: '',
     aadhaarConsent: false,
     aadhaar: emptyOtp(),
+    aadhaarAuthMethod: 'face',
+    faceAuth: emptyFaceAuth(),
     panNumber: '',
     panVerified: false,
     name: '',

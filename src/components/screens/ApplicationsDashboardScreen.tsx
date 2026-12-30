@@ -47,6 +47,7 @@ interface ApplicationsDashboardScreenProps {
 type StatusFilter =
   | 'ALL'
   | 'DRAFT'
+  | 'IN_PROGRESS'
   | 'PRE_APPROVED'
   | 'PENDING_AOCPV'
   | 'PENDING_BM'
@@ -60,6 +61,7 @@ type DateRangeFilter = 'all' | 'today' | '7d' | '30d' | 'custom';
 const STATUS_TABS: Array<{ id: StatusFilter; label: string }> = [
   { id: 'ALL', label: 'All' },
   { id: 'DRAFT', label: 'Draft' },
+  { id: 'IN_PROGRESS', label: 'Returned / In Progress' },
   { id: 'PRE_APPROVED', label: 'Pre-Approved' },
   { id: 'PENDING_AOCPV', label: 'Pending AOCPV' },
   { id: 'PENDING_BM', label: 'Pending BM' },
@@ -79,8 +81,13 @@ const DATE_OPTIONS: Array<{ id: DateRangeFilter; label: string }> = [
 
 const STATUS_BADGE_MAP: Record<string, { label: string; badgeClass: string; icon: React.ReactNode }> = {
   DRAFT: {
-    label: 'In Progress',
+    label: 'Draft',
     badgeClass: 'bg-[#EEF4FF] text-[#1D6CF2] border-[#D5E4FF]',
+    icon: <Clock className="w-3 h-3" />,
+  },
+  IN_PROGRESS: {
+    label: 'In Progress',
+    badgeClass: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]',
     icon: <Clock className="w-3 h-3" />,
   },
   PRE_APPROVED: {
@@ -170,7 +177,7 @@ export const ApplicationsDashboardScreen: React.FC<ApplicationsDashboardScreenPr
   const isAoRole = userRole === 'AO';
   const isBmRole = userRole === 'BM';
   const isRoRole = userRole === 'RO';
-  const isRoleQueueOnly = isAoRole || isBmRole;
+  const isRoleQueueOnly = isAoRole;
   const submittedAocpvId = searchParams.get('submittedAocpv') || '';
   const completedAocpvId = searchParams.get('completedAocpv') || '';
   const [searchInput, setSearchInput] = useState('');
@@ -196,15 +203,11 @@ export const ApplicationsDashboardScreen: React.FC<ApplicationsDashboardScreenPr
       setStatusFilter('PENDING_AOCPV');
       return;
     }
-    if (isBmRole) {
-      setStatusFilter('PENDING_BM');
-      return;
-    }
     const paramStatus = String(searchParams.get('status') || '').toUpperCase() as StatusFilter;
     if (paramStatus && VALID_STATUSES.has(paramStatus)) {
       setStatusFilter(paramStatus);
     }
-  }, [searchParams, isAoRole, isBmRole]);
+  }, [searchParams, isAoRole]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -217,11 +220,7 @@ export const ApplicationsDashboardScreen: React.FC<ApplicationsDashboardScreenPr
     setLoading(true);
     setError('');
     try {
-      const effectiveStatus = isAoRole
-        ? 'PENDING_AOCPV'
-        : isBmRole
-          ? 'PENDING_BM'
-          : statusFilter;
+      const effectiveStatus = isAoRole ? 'PENDING_AOCPV' : statusFilter;
       const res = await api.listApplications({
         q: debouncedQuery,
         status: effectiveStatus,
@@ -290,6 +289,9 @@ export const ApplicationsDashboardScreen: React.FC<ApplicationsDashboardScreenPr
     }
     if (app.status === 'PENDING_BM') {
       return userRole === 'BM' ? 'Review & Decide (BM)' : 'View BM Approval Status';
+    }
+    if (app.status === 'PRE_APPROVED' && userRole === 'BM') {
+      return 'Resume Bank & eSign';
     }
     if (app.status === 'DISBURSED' || app.status === 'UNDER_CREDIT_REVIEW') {
       return 'Track Application Status';
@@ -454,10 +456,22 @@ export const ApplicationsDashboardScreen: React.FC<ApplicationsDashboardScreenPr
               {(isAoRole
                 ? STATUS_TABS.filter((tab) => tab.id === 'PENDING_AOCPV')
                 : isBmRole
-                  ? STATUS_TABS.filter((tab) => tab.id === 'PENDING_BM')
+                  ? STATUS_TABS.filter(
+                      (tab) =>
+                        tab.id === 'PENDING_BM' ||
+                        tab.id === 'PRE_APPROVED' ||
+                        tab.id === 'DISBURSED' ||
+                        tab.id === 'REJECTED' ||
+                        tab.id === 'ALL'
+                    )
                   : isRoRole
                     ? STATUS_TABS.filter(
-                        (tab) => tab.id === 'ALL' || tab.id === 'DRAFT' || tab.id === 'PRE_APPROVED'
+                        (tab) =>
+                          tab.id === 'ALL' ||
+                          tab.id === 'DRAFT' ||
+                          tab.id === 'IN_PROGRESS' ||
+                          tab.id === 'PRE_APPROVED' ||
+                          tab.id === 'ACTION_NEEDED'
                       )
                     : STATUS_TABS
               ).map((tab) => {
@@ -717,7 +731,12 @@ export const ApplicationsDashboardScreen: React.FC<ApplicationsDashboardScreenPr
                       <div className="rounded-xl bg-[#FFFBEB] border border-[#FCD34D] px-3 py-2 text-[11px] text-[#92400E] flex items-start gap-2">
                         <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                         <span className="leading-snug">
-                          <strong>RO Remark:</strong> {app.stageNotice.reason}
+                          <strong>
+                            {app.stageNotice.sentBackBy
+                              ? `${app.stageNotice.sentBackBy} Remark:`
+                              : 'Remark:'}
+                          </strong>{' '}
+                          {app.stageNotice.reason}
                         </span>
                       </div>
                     )}

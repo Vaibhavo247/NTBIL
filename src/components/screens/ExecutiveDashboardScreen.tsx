@@ -25,6 +25,10 @@ import { api } from '../../api/client';
 import { DashboardSummary, UserRole } from '../../types/onboarding';
 import { SuryodayLogo } from '../common/SuryodayLogo';
 import { UserMenuButton } from '../common/UserMenuButton';
+import {
+  ExecutiveDrilldownContext,
+  ExecutiveDrilldownModal,
+} from '../common/ExecutiveDrilldownModal';
 
 interface ExecutiveDashboardScreenProps {
   isAuthenticated: boolean;
@@ -65,6 +69,7 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
   const [loading, setLoading] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [bannerText, setBannerText] = useState('');
+  const [drilldown, setDrilldown] = useState<ExecutiveDrilldownContext | null>(null);
 
   const fetchSummary = useCallback(async () => {
     setLoading(true);
@@ -486,10 +491,35 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
               )}
             </div>
 
-            {/* 4 KPI Cards Row */}
+            {/* 4 KPI Cards Row (Interactive Drill-Down) */}
             <section aria-label="Key Performance Indicators" className="grid grid-cols-2 gap-2.5">
               {/* 1. Disbursed Amount */}
-              <div className="bg-white rounded-2xl border border-[#D9E2F1] border-b-[3px] border-b-[#F5A623] p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setDrilldown({
+                    category: 'KPI',
+                    title: 'Disbursed Portfolio',
+                    subtitle: `${period} • ${branch}`,
+                    primaryMetricLabel: 'Total Disbursed Volume',
+                    primaryMetricValue: `₹${kpis.disbursedCrores} Cr`,
+                    statusFilter: 'DISBURSED',
+                    metrics: [
+                      { label: 'Live Disbursed Cases', value: String(liveStats.disbursed), tone: 'green' },
+                      { label: 'Avg Ticket Size', value: '₹ 92,500', tone: 'blue' },
+                      { label: 'Disbursement Conversion', value: '89.6%', tone: 'green' },
+                      { label: 'Within SLA', value: `${kpis.withinSlaPct}%`, tone: 'default' },
+                    ],
+                    branchBreakdown: [
+                      { branch: 'Mumbai - Fort', sharePct: 36, valueLabel: `₹${Math.round(kpis.disbursedCrores * 0.36)} Cr` },
+                      { branch: 'Pune', sharePct: 24, valueLabel: `₹${Math.round(kpis.disbursedCrores * 0.24)} Cr` },
+                      { branch: 'Navi Mumbai', sharePct: 22, valueLabel: `₹${Math.round(kpis.disbursedCrores * 0.22)} Cr` },
+                      { branch: 'Surat', sharePct: 18, valueLabel: `₹${Math.round(kpis.disbursedCrores * 0.18)} Cr` },
+                    ],
+                  })
+                }
+                className="bg-white rounded-2xl border border-[#D9E2F1] border-b-[3px] border-b-[#F5A623] p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex items-center gap-2.5 text-left hover:border-[#BFD3EE] transition-colors cursor-pointer min-h-0"
+              >
                 <div className="w-9 h-9 rounded-xl bg-[#FFF7E6] text-[#D97706] flex items-center justify-center shrink-0">
                   <Wallet className="w-4 h-4" />
                 </div>
@@ -501,45 +531,75 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
                     ₹{kpis.disbursedCrores} Cr
                   </p>
                 </div>
-              </div>
+              </button>
 
               {/* 2. Applications */}
-              {isCboRole ? (
-                <div className="bg-white rounded-2xl border border-[#D9E2F1] border-b-[3px] border-b-[#1D6CF2] p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-[#EEF4FF] text-[#1D6CF2] flex items-center justify-center shrink-0">
-                    <FileText className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[10.5px] font-semibold text-[#5B6B82] truncate">
-                      Applications
-                    </p>
-                    <p className="text-[18px] font-extrabold text-[#0F172A] tabular-nums leading-tight mt-0.5">
-                      {kpis.applicationsCount.toLocaleString('en-IN')}
-                    </p>
-                  </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setDrilldown({
+                    category: 'KPI',
+                    title: 'All Applications',
+                    subtitle: `${period} • ${branch}`,
+                    primaryMetricLabel: 'Total Applications',
+                    primaryMetricValue: kpis.applicationsCount.toLocaleString('en-IN'),
+                    statusFilter: 'ALL',
+                    metrics: [
+                      { label: 'Live Total Cases', value: String(liveStats.total), tone: 'blue' },
+                      { label: 'Draft / In Progress', value: String(liveStats.draft), tone: 'default' },
+                      { label: 'Pre-Approved / Queue', value: String(liveStats.preApproved), tone: 'amber' },
+                      { label: 'Under Review', value: String(liveStats.underReview), tone: 'amber' },
+                    ],
+                    branchBreakdown: [
+                      { branch: 'Mumbai - Fort', sharePct: 36, valueLabel: `${Math.round(kpis.applicationsCount * 0.36)}` },
+                      { branch: 'Pune', sharePct: 24, valueLabel: `${Math.round(kpis.applicationsCount * 0.24)}` },
+                      { branch: 'Navi Mumbai', sharePct: 22, valueLabel: `${Math.round(kpis.applicationsCount * 0.22)}` },
+                      { branch: 'Surat', sharePct: 18, valueLabel: `${Math.round(kpis.applicationsCount * 0.18)}` },
+                    ],
+                  })
+                }
+                className="bg-white rounded-2xl border border-[#D9E2F1] border-b-[3px] border-b-[#1D6CF2] p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex items-center gap-2.5 text-left hover:border-[#BFD3EE] transition-colors cursor-pointer min-h-0"
+              >
+                <div className="w-9 h-9 rounded-xl bg-[#EEF4FF] text-[#1D6CF2] flex items-center justify-center shrink-0">
+                  <FileText className="w-4 h-4" />
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => navigate('/applications')}
-                  className="bg-white rounded-2xl border border-[#D9E2F1] border-b-[3px] border-b-[#1D6CF2] p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex items-center gap-2.5 text-left hover:border-[#BFD3EE] transition-colors cursor-pointer min-h-0"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-[#EEF4FF] text-[#1D6CF2] flex items-center justify-center shrink-0">
-                    <FileText className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[10.5px] font-semibold text-[#5B6B82] truncate">
-                      Applications
-                    </p>
-                    <p className="text-[18px] font-extrabold text-[#0F172A] tabular-nums leading-tight mt-0.5">
-                      {kpis.applicationsCount.toLocaleString('en-IN')}
-                    </p>
-                  </div>
-                </button>
-              )}
+                <div className="min-w-0">
+                  <p className="text-[10.5px] font-semibold text-[#5B6B82] truncate">
+                    Applications
+                  </p>
+                  <p className="text-[18px] font-extrabold text-[#0F172A] tabular-nums leading-tight mt-0.5">
+                    {kpis.applicationsCount.toLocaleString('en-IN')}
+                  </p>
+                </div>
+              </button>
 
               {/* 3. Sanctions */}
-              <div className="bg-white rounded-2xl border border-[#D9E2F1] border-b-[3px] border-b-[#16A34A] p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setDrilldown({
+                    category: 'KPI',
+                    title: 'Sanctions & Approvals',
+                    subtitle: `${period} • ${branch}`,
+                    primaryMetricLabel: 'Total Sanctioned',
+                    primaryMetricValue: kpis.sanctionsCount.toLocaleString('en-IN'),
+                    statusFilter: 'PRE_APPROVED',
+                    metrics: [
+                      { label: 'Approval Rate', value: `${Math.round((kpis.sanctionsCount / Math.max(1, kpis.applicationsCount)) * 100)}%`, tone: 'green' },
+                      { label: 'Pre-Approved Queue', value: String(liveStats.preApproved), tone: 'blue' },
+                      { label: 'Disbursed', value: String(liveStats.disbursed), tone: 'green' },
+                      { label: 'Rejected', value: String(liveStats.rejected), tone: 'amber' },
+                    ],
+                    branchBreakdown: [
+                      { branch: 'Mumbai - Fort', sharePct: 36, valueLabel: `${Math.round(kpis.sanctionsCount * 0.36)}` },
+                      { branch: 'Pune', sharePct: 24, valueLabel: `${Math.round(kpis.sanctionsCount * 0.24)}` },
+                      { branch: 'Navi Mumbai', sharePct: 22, valueLabel: `${Math.round(kpis.sanctionsCount * 0.22)}` },
+                      { branch: 'Surat', sharePct: 18, valueLabel: `${Math.round(kpis.sanctionsCount * 0.18)}` },
+                    ],
+                  })
+                }
+                className="bg-white rounded-2xl border border-[#D9E2F1] border-b-[3px] border-b-[#16A34A] p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex items-center gap-2.5 text-left hover:border-[#BFD3EE] transition-colors cursor-pointer min-h-0"
+              >
                 <div className="w-9 h-9 rounded-xl bg-[#EAF7EC] text-[#0D8A4E] flex items-center justify-center shrink-0">
                   <CheckCircle2 className="w-4 h-4" />
                 </div>
@@ -549,10 +609,29 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
                     {kpis.sanctionsCount.toLocaleString('en-IN')}
                   </p>
                 </div>
-              </div>
+              </button>
 
               {/* 4. Within SLA */}
-              <div className="bg-white rounded-2xl border border-[#D9E2F1] border-b-[3px] border-b-[#0EA5E9] p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setDrilldown({
+                    category: 'SLA',
+                    title: 'SLA Compliance',
+                    subtitle: `${period} • ${branch}`,
+                    primaryMetricLabel: 'Within SLA Rate',
+                    primaryMetricValue: `${kpis.withinSlaPct}%`,
+                    statusFilter: 'ACTION_NEEDED',
+                    metrics: [
+                      { label: 'Within SLA', value: `${sla.withinPct}%`, tone: 'green' },
+                      { label: 'At Risk', value: `${sla.atRiskPct}%`, tone: 'amber' },
+                      { label: 'Breached', value: `${sla.breachedPct}%`, tone: 'amber' },
+                      { label: 'Action Needed Cases', value: String(liveStats.actionNeeded), tone: 'blue' },
+                    ],
+                  })
+                }
+                className="bg-white rounded-2xl border border-[#D9E2F1] border-b-[3px] border-b-[#0EA5E9] p-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex items-center gap-2.5 text-left hover:border-[#BFD3EE] transition-colors cursor-pointer min-h-0"
+              >
                 <div className="w-9 h-9 rounded-xl bg-[#ECFEFF] text-[#0284C7] flex items-center justify-center shrink-0">
                   <Clock className="w-4 h-4" />
                 </div>
@@ -562,7 +641,7 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
                     {kpis.withinSlaPct}%
                   </p>
                 </div>
-              </div>
+              </button>
             </section>
 
             {/* Sanction vs Disbursement Grouped Bar Chart */}
@@ -587,10 +666,35 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
                     {monthly.map((m) => {
                       const sPct = Math.max(8, (m.sanction / yAxisMax) * 100);
                       const dPct = Math.max(6, (m.disbursement / yAxisMax) * 100);
+                      const convPct = Math.round((m.disbursement / Math.max(1, m.sanction)) * 100);
                       return (
-                        <div
+                        <button
                           key={m.month}
-                          className="relative z-10 flex-1 h-full flex flex-col items-center justify-end"
+                          type="button"
+                          onClick={() =>
+                            setDrilldown({
+                              category: 'MONTHLY',
+                              title: `${m.month} 2026`,
+                              subtitle: `Sanction vs Disbursement • ${branch}`,
+                              primaryMetricLabel: `${m.month} Disbursement`,
+                              primaryMetricValue: `₹${m.disbursement} Cr`,
+                              statusFilter: 'DISBURSED',
+                              metrics: [
+                                { label: 'Sanctioned', value: `₹${m.sanction} Cr`, tone: 'blue' },
+                                { label: 'Disbursed', value: `₹${m.disbursement} Cr`, tone: 'green' },
+                                { label: 'Conversion Rate', value: `${convPct}%`, tone: 'green' },
+                                { label: 'Undisbursed Gap', value: `₹${Math.max(0, m.sanction - m.disbursement)} Cr`, tone: 'amber' },
+                              ],
+                              branchBreakdown: [
+                                { branch: 'Mumbai - Fort', sharePct: 36, valueLabel: `₹${(m.disbursement * 0.36).toFixed(1)} Cr` },
+                                { branch: 'Pune', sharePct: 24, valueLabel: `₹${(m.disbursement * 0.24).toFixed(1)} Cr` },
+                                { branch: 'Navi Mumbai', sharePct: 22, valueLabel: `₹${(m.disbursement * 0.22).toFixed(1)} Cr` },
+                                { branch: 'Surat', sharePct: 18, valueLabel: `₹${(m.disbursement * 0.18).toFixed(1)} Cr` },
+                              ],
+                            })
+                          }
+                          className="relative z-10 flex-1 h-full flex flex-col items-center justify-end hover:bg-[#EEF4FF]/60 rounded-lg transition-colors cursor-pointer min-h-0"
+                          title={`Drill down into ${m.month}`}
                         >
                           <div className="w-full h-full flex items-end justify-center gap-1">
                             <div className="flex flex-col items-center justify-end h-full w-3.5">
@@ -612,7 +716,7 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
                               />
                             </div>
                           </div>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -644,15 +748,47 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
 
             {/* Application Pipeline */}
             <section className="bg-white rounded-2xl border border-[#D9E2F1] p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col">
-              <h2 className="text-[14px] font-extrabold text-[#0F172A] mb-3">
-                Application Pipeline
-              </h2>
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-[14px] font-extrabold text-[#0F172A]">
+                  Application Pipeline
+                </h2>
+                <span className="text-[10px] font-semibold text-[#64759A]">Tap stage to drill down</span>
+              </div>
               <div className="flex items-end justify-between gap-0.5 pt-3 pb-1">
                 {pipeline.map((stage, idx) => {
                   const hPct = Math.max(24, (stage.count / maxPipeline) * 100);
+                  const stageStatusMap: Record<string, string> = {
+                    Leads: 'ALL',
+                    Applications: 'ALL',
+                    'Credit review': 'UNDER_CREDIT_REVIEW',
+                    Sanctioned: 'PRE_APPROVED',
+                    Disbursed: 'DISBURSED',
+                  };
+                  const prevCount = idx > 0 ? pipeline[idx - 1].count : stage.count;
+                  const stepConv = Math.round((stage.count / Math.max(1, prevCount)) * 100);
                   return (
                     <React.Fragment key={stage.label}>
-                      <div className="flex-1 min-w-0 h-40 flex flex-col items-center justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDrilldown({
+                            category: 'PIPELINE',
+                            title: `Pipeline: ${stage.label}`,
+                            subtitle: `${period} • ${branch}`,
+                            primaryMetricLabel: `${stage.label} Volume`,
+                            primaryMetricValue: stage.count.toLocaleString('en-IN'),
+                            statusFilter: stageStatusMap[stage.label] || 'ALL',
+                            metrics: [
+                              { label: 'Stage Conversion', value: `${stepConv}%`, tone: 'green' },
+                              { label: 'Funnel Share', value: `${Math.round((stage.count / Math.max(1, pipeline[0].count)) * 100)}%`, tone: 'blue' },
+                              { label: 'Live Cases', value: String(liveStats.total), tone: 'default' },
+                              { label: 'Action Needed', value: String(liveStats.actionNeeded), tone: 'amber' },
+                            ],
+                          })
+                        }
+                        className="flex-1 min-w-0 h-40 flex flex-col items-center justify-end hover:bg-[#EEF4FF]/60 rounded-xl p-1 transition-colors cursor-pointer min-h-0"
+                        title={`Drill down into ${stage.label}`}
+                      >
                         <span className="text-[9.5px] font-extrabold text-[#0F172A] tabular-nums mb-1">
                           {stage.count.toLocaleString('en-IN')}
                         </span>
@@ -666,7 +802,7 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
                         <span className="mt-1.5 text-[9.5px] font-semibold text-[#5B6B82] text-center leading-tight">
                           {stage.label}
                         </span>
-                      </div>
+                      </button>
                       {idx < pipeline.length - 1 && (
                         <div className="self-center pb-5 text-[#14B8A6] shrink-0">
                           <ArrowRight className="w-3 h-3" />
@@ -730,50 +866,95 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
                   </div>
                 </div>
 
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="inline-flex items-center gap-2 font-semibold text-[#3D4E68]">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-[#149B8E]" />
-                      Within SLA
-                    </span>
-                    <span className="font-extrabold text-[#0F172A] tabular-nums">
-                      {sla.withinPct}%
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="inline-flex items-center gap-2 font-semibold text-[#3D4E68]">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-[#F59E0B]" />
-                      At risk
-                    </span>
-                    <span className="font-extrabold text-[#0F172A] tabular-nums">
-                      {sla.atRiskPct}%
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="inline-flex items-center gap-2 font-semibold text-[#3D4E68]">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-[#F97316]" />
-                      Breached
-                    </span>
-                    <span className="font-extrabold text-[#0F172A] tabular-nums">
-                      {sla.breachedPct}%
-                    </span>
-                  </div>
+                <div className="space-y-1.5 text-xs">
+                  {[
+                    { label: 'Within SLA', pct: sla.withinPct, color: '#149B8E', status: 'ALL' },
+                    { label: 'At risk', pct: sla.atRiskPct, color: '#F59E0B', status: 'ACTION_NEEDED' },
+                    { label: 'Breached', pct: sla.breachedPct, color: '#F97316', status: 'ACTION_NEEDED' },
+                  ].map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() =>
+                        setDrilldown({
+                          category: 'SLA',
+                          title: `SLA: ${item.label}`,
+                          subtitle: `${period} • ${branch}`,
+                          primaryMetricLabel: `${item.label} Share`,
+                          primaryMetricValue: `${item.pct}%`,
+                          statusFilter: item.status,
+                          metrics: [
+                            { label: 'Within SLA', value: `${sla.withinPct}%`, tone: 'green' },
+                            { label: 'At Risk', value: `${sla.atRiskPct}%`, tone: 'amber' },
+                            { label: 'Breached', value: `${sla.breachedPct}%`, tone: 'amber' },
+                            { label: 'Action Needed', value: String(liveStats.actionNeeded), tone: 'blue' },
+                          ],
+                        })
+                      }
+                      className="w-full flex items-center justify-between gap-4 px-2 py-1 rounded-lg hover:bg-[#EEF4FF]/70 transition-colors cursor-pointer min-h-0"
+                    >
+                      <span className="inline-flex items-center gap-2 font-semibold text-[#3D4E68]">
+                        <span
+                          className="w-2.5 h-2.5 rounded-xs"
+                          style={{ backgroundColor: item.color }}
+                        />
+                        {item.label}
+                      </span>
+                      <span className="font-extrabold text-[#0F172A] tabular-nums">
+                        {item.pct}%
+                      </span>
+                    </button>
+                  ))}
                 </div>
               </div>
             </section>
 
             {/* State-wise Disbursement Horizontal Bars */}
             <section className="bg-white rounded-2xl border border-[#D9E2F1] p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <h2 className="text-[14px] font-extrabold text-[#0F172A] mb-3">
-                State-wise Disbursement
-              </h2>
-              <div className="space-y-2.5">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-[14px] font-extrabold text-[#0F172A]">
+                  State-wise Disbursement
+                </h2>
+                <span className="text-[10px] font-semibold text-[#64759A]">Tap state to drill down</span>
+              </div>
+              <div className="space-y-2">
                 {states.map((row) => {
                   const pct = Math.min(100, Math.max(8, (row.crores / maxStateCr) * 100));
+                  const stateShare = Math.round((row.crores / Math.max(1, kpis.disbursedCrores)) * 100);
                   return (
-                    <div
+                    <button
                       key={row.state}
-                      className="grid grid-cols-[84px_1fr_48px] items-center gap-2"
+                      type="button"
+                      onClick={() =>
+                        setDrilldown({
+                          category: 'STATE',
+                          title: `State: ${row.state}`,
+                          subtitle: `${period} • Regional Disbursement`,
+                          primaryMetricLabel: `${row.state} Disbursed`,
+                          primaryMetricValue: `₹${row.crores} Cr`,
+                          statusFilter: 'DISBURSED',
+                          metrics: [
+                            { label: 'Portfolio Share', value: `${stateShare}%`, tone: 'blue' },
+                            { label: 'Est. Accounts', value: `${Math.round(row.crores * 108)}`, tone: 'green' },
+                            { label: 'Avg Ticket Size', value: '₹ 92,500', tone: 'default' },
+                            { label: 'SLA Compliance', value: `${kpis.withinSlaPct}%`, tone: 'green' },
+                          ],
+                          branchBreakdown:
+                            row.state === 'Maharashtra'
+                              ? [
+                                  { branch: 'Mumbai - Fort', sharePct: 45, valueLabel: `₹${(row.crores * 0.45).toFixed(1)} Cr` },
+                                  { branch: 'Pune', sharePct: 30, valueLabel: `₹${(row.crores * 0.3).toFixed(1)} Cr` },
+                                  { branch: 'Navi Mumbai', sharePct: 25, valueLabel: `₹${(row.crores * 0.25).toFixed(1)} Cr` },
+                                ]
+                              : row.state === 'Gujarat'
+                                ? [
+                                    { branch: 'Surat', sharePct: 60, valueLabel: `₹${(row.crores * 0.6).toFixed(1)} Cr` },
+                                    { branch: 'Ahmedabad', sharePct: 40, valueLabel: `₹${(row.crores * 0.4).toFixed(1)} Cr` },
+                                  ]
+                                : undefined,
+                        })
+                      }
+                      className="w-full grid grid-cols-[84px_1fr_48px] items-center gap-2 py-1 px-1 rounded-lg hover:bg-[#EEF4FF]/70 transition-colors cursor-pointer min-h-0 text-left"
                     >
                       <span className="text-[11.5px] font-semibold text-[#3D4E68] truncate">
                         {row.state}
@@ -787,7 +968,7 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
                       <span className="text-[11.5px] font-extrabold text-[#0F172A] text-right tabular-nums">
                         ₹{row.crores} Cr
                       </span>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -815,55 +996,69 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
                   {
                     label: 'Credit reviews pending',
                     count: actionCentre.creditReviewsPending,
+                    status: 'UNDER_CREDIT_REVIEW',
                     target: '/applications?status=UNDER_CREDIT_REVIEW',
                   },
                   {
                     label: 'Documents pending',
                     count: actionCentre.documentsPending,
+                    status: 'DRAFT',
                     target: '/applications?status=DRAFT',
                   },
                   {
                     label: 'Approvals pending',
                     count: actionCentre.approvalsPending,
+                    status: 'PENDING_BM',
                     target: '/underwriter',
                   },
-                ].map((item) =>
-                  isCboRole ? (
-                    <div
-                      key={item.label}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between gap-2 min-h-10"
-                    >
-                      <span className="text-xs font-semibold text-[#3D4E68] truncate">
-                        {item.label}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309] text-[11px] font-extrabold tabular-nums shrink-0">
+                ].map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={() =>
+                      setDrilldown({
+                        category: 'ACTION',
+                        title: item.label,
+                        subtitle: `${period} • ${branch}`,
+                        primaryMetricLabel: 'Pending Queue',
+                        primaryMetricValue: String(item.count),
+                        statusFilter: item.status,
+                        metrics: [
+                          { label: 'Queue Count', value: String(item.count), tone: 'amber' },
+                          { label: 'Live Total', value: String(liveStats.total), tone: 'blue' },
+                          { label: 'Disbursed', value: String(liveStats.disbursed), tone: 'green' },
+                          { label: 'SLA Target', value: `${kpis.withinSlaPct}%`, tone: 'default' },
+                        ],
+                      })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#BFD3EE] hover:bg-[#EEF4FF]/60 flex items-center justify-between gap-2 transition-colors cursor-pointer min-h-10"
+                  >
+                    <span className="text-xs font-semibold text-[#3D4E68] truncate">
+                      {item.label}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                      <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309] text-[11px] font-extrabold tabular-nums">
                         {item.count}
                       </span>
-                    </div>
-                  ) : (
-                    <button
-                      key={item.label}
-                      type="button"
-                      onClick={() => navigate(item.target)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#BFD3EE] hover:bg-[#EEF4FF]/60 flex items-center justify-between gap-2 transition-colors cursor-pointer min-h-10"
-                    >
-                      <span className="text-xs font-semibold text-[#3D4E68] truncate">
-                        {item.label}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 shrink-0">
-                        <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309] text-[11px] font-extrabold tabular-nums">
-                          {item.count}
-                        </span>
-                        <ChevronRight className="w-3.5 h-3.5 text-[#64759A]" />
-                      </span>
-                    </button>
-                  )
-                )}
+                      <ChevronRight className="w-3.5 h-3.5 text-[#64759A]" />
+                    </span>
+                  </button>
+                ))}
               </div>
             </section>
           </main>
         </div>
       </div>
+
+      <ExecutiveDrilldownModal
+        context={drilldown}
+        isCboRole={isCboRole}
+        onClose={() => setDrilldown(null)}
+        onNavigateStatus={(status) => {
+          setDrilldown(null);
+          navigate(status && status !== 'ALL' ? `/applications?status=${status}` : '/applications');
+        }}
+      />
     </div>
   );
 };

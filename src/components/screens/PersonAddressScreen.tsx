@@ -64,6 +64,14 @@ export const PersonAddressScreen: React.FC<PersonAddressScreenProps> = ({
     );
   };
 
+  const EMPTY_ADDRESS: PersonAddress = {
+    line1: '',
+    line2: '',
+    line3: '',
+    city: '',
+    pincode: '',
+  };
+
   const handleSameAsPermanent = (checked: boolean) => {
     const filled: PersonAddress = checked
       ? {
@@ -73,7 +81,7 @@ export const PersonAddressScreen: React.FC<PersonAddressScreenProps> = ({
           city: 'Mumbai',
           pincode: '400058',
         }
-      : currentAddress;
+      : { ...EMPTY_ADDRESS };
 
     onChange((prev) =>
       isCoApp
@@ -92,9 +100,8 @@ export const PersonAddressScreen: React.FC<PersonAddressScreenProps> = ({
             currentAddress: filled,
           }
     );
-    if (checked) {
-      ADDRESS_FIELDS.forEach((f) => clearError(f.key));
-    }
+    ADDRESS_FIELDS.forEach((f) => clearError(f.key));
+    setFormError('');
   };
 
   const handleSameAsApplicant = (checked: boolean) => {
@@ -104,13 +111,15 @@ export const PersonAddressScreen: React.FC<PersonAddressScreenProps> = ({
         ...prev.coApplicant,
         sameAsApplicantAddress: checked,
         sameAsPermanent: false,
-        currentAddress: checked ? { ...prev.currentAddress } : prev.coApplicant.currentAddress,
+        currentAddress: checked ? { ...prev.currentAddress } : { ...EMPTY_ADDRESS },
       },
     }));
-    if (checked) {
-      ADDRESS_FIELDS.forEach((f) => clearError(f.key));
-    }
+    ADDRESS_FIELDS.forEach((f) => clearError(f.key));
+    setFormError('');
   };
+
+  const isLockedByCheckbox =
+    sameAsPermanent || (isCoApp && state.coApplicant.sameAsApplicantAddress);
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -209,7 +218,8 @@ export const PersonAddressScreen: React.FC<PersonAddressScreenProps> = ({
             <div className="space-y-3.5">
               {ADDRESS_FIELDS.map((field, idx) => {
                 const prevKey = idx > 0 ? ADDRESS_FIELDS[idx - 1].key : null;
-                const isDisabled = prevKey ? !currentAddress[prevKey].trim() : false;
+                const isDisabled =
+                  isLockedByCheckbox || (prevKey ? !currentAddress[prevKey].trim() : false);
                 return (
                   <div key={field.key}>
                     <label
@@ -224,15 +234,17 @@ export const PersonAddressScreen: React.FC<PersonAddressScreenProps> = ({
                       autoComplete={field.autoComplete}
                       inputMode={field.key === 'pincode' ? 'numeric' : 'text'}
                       maxLength={field.key === 'pincode' ? 6 : 120}
+                      readOnly={isLockedByCheckbox}
                       disabled={isDisabled}
                       placeholder={
-                        isDisabled && prevKey
+                        !isLockedByCheckbox && isDisabled && prevKey
                           ? `Fill ${ADDRESS_FIELDS[idx - 1].label} first`
                           : undefined
                       }
                       aria-invalid={!!fieldErrors[field.key]}
                       value={currentAddress[field.key]}
                       onChange={(e) => {
+                        if (isLockedByCheckbox) return;
                         clearError(field.key);
                         setCurrentAddress({
                           [field.key]:
@@ -241,7 +253,11 @@ export const PersonAddressScreen: React.FC<PersonAddressScreenProps> = ({
                               : e.target.value,
                         });
                       }}
-                      className="apk-field bg-white"
+                      className={`apk-field ${
+                        isLockedByCheckbox
+                          ? 'bg-[#F1F5F9] text-[#475467] cursor-not-allowed'
+                          : 'bg-white'
+                      }`}
                     />
                     {fieldErrors[field.key] && (
                       <p className="mt-1.5 text-[11px] font-semibold text-red-600">

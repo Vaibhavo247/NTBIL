@@ -193,6 +193,7 @@ function OnboardingShell({ isAuthenticated, authSession, onLogout }: OnboardingS
   if (
     authSession?.role === 'AO' &&
     ((location.pathname !== SCREEN_PATHS['aocpv-verification'] &&
+      location.pathname !== SCREEN_PATHS['personal-info'] &&
       location.pathname !== SCREEN_PATHS['post-aocpv-loan-summary']) ||
       (!hydrating &&
         Boolean(state.applicationId) &&
@@ -239,9 +240,12 @@ function OnboardingShell({ isAuthenticated, authSession, onLogout }: OnboardingS
   };
 
   const hasApp = !!state.applicationId;
-  const hasApplicantKyc = state.aadhaar.verified && state.panVerified;
+  const hasApplicantKyc =
+    (state.aadhaar.verified || !!state.faceAuth?.verified) && state.panVerified;
   const hasApplicantAddress = !!state.currentAddress.pincode && !!state.currentAddress.line1;
-  const hasCoApplicantKyc = state.coApplicant.aadhaar.verified && state.coApplicant.panVerified;
+  const hasCoApplicantKyc =
+    (state.coApplicant.aadhaar.verified || !!state.coApplicant.faceAuth?.verified) &&
+    state.coApplicant.panVerified;
   const hasCoApplicantAddress =
     !!state.coApplicant.currentAddress.pincode && !!state.coApplicant.currentAddress.line1;
   const hasBreApproved = !!state.breResult?.eligible;
@@ -296,7 +300,10 @@ function OnboardingShell({ isAuthenticated, authSession, onLogout }: OnboardingS
               <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <p className="font-bold">
-                  RO Action: {stageNoticeMeta?.label || state.stageNotice.targetStep}
+                  {state.stageNotice.sentBackBy
+                    ? `Sent Back by ${state.stageNotice.sentBackBy}: `
+                    : 'Action Required: '}
+                  {stageNoticeMeta?.label || state.stageNotice.targetStep}
                 </p>
                 <p className="text-amber-800 leading-snug">{state.stageNotice.reason}</p>
               </div>
@@ -526,6 +533,7 @@ function OnboardingShell({ isAuthenticated, authSession, onLogout }: OnboardingS
                     const handoffState: OnboardingState = {
                       ...state,
                       status: 'PENDING_AOCPV',
+                      stageNotice: null,
                     };
                     if (handoffState.applicationId) {
                       try {
@@ -569,20 +577,55 @@ function OnboardingShell({ isAuthenticated, authSession, onLogout }: OnboardingS
                       : goTo('review-loan-summary')
                   }
                   onBackToApps={() => navigate('/applications')}
+                  onSentBackToRo={() => {
+                    localStorage.removeItem(STORAGE_KEY);
+                    navigate('/applications', { replace: true });
+                  }}
                   onNext={(updatedState) => {
                     if (authSession?.role === 'AO') {
                       viewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
                       window.scrollTo({ top: 0, behavior: 'smooth' });
-                      navigate(SCREEN_PATHS['post-aocpv-loan-summary']);
+                      navigate(SCREEN_PATHS['personal-info']);
                     } else {
-                      goTo('post-aocpv-loan-summary', updatedState);
+                      goTo('personal-info', updatedState);
                     }
                   }}
                 />
               )}
             />
 
-            {/* 10c. Post-AOCPV Loan Summary & Downsize (inside AO workflow; RO reviews/proceeds after AO finishes) */}
+            {/* 10c. Personal Information (entered by AO inside AOCPV workflow) */}
+            <Route
+              path={SCREEN_PATHS['personal-info']}
+              element={guard(
+                hasApp &&
+                  hasBasicImages &&
+                  (Boolean(state.aocpv?.completedAt) ||
+                    (authSession?.role === 'AO' &&
+                      Boolean(state.documents.aocpv_customer_selfie) &&
+                      Boolean(state.documents.aocpv_home_image)) ||
+                    state.stageNotice?.targetStep === 'personal-info'),
+                <PersonalInfoScreen
+                  state={state}
+                  onChange={setState}
+                  onBack={() => goTo('aocpv-verification')}
+                  onSubmit={() => {
+                    if (state.applicationId) {
+                      api.saveProgress(state.applicationId, state, 'post-aocpv-loan-summary').catch(() => {});
+                    }
+                    if (authSession?.role === 'AO') {
+                      viewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                      navigate(SCREEN_PATHS['post-aocpv-loan-summary']);
+                    } else {
+                      goTo('post-aocpv-loan-summary');
+                    }
+                  }}
+                />
+              )}
+            />
+
+            {/* 10d. Post-AOCPV Loan Summary & Downsize (inside AO workflow; RO reviews/proceeds after AO finishes) */}
             <Route
               path={SCREEN_PATHS['post-aocpv-loan-summary']}
               element={guard(
@@ -591,15 +634,18 @@ function OnboardingShell({ isAuthenticated, authSession, onLogout }: OnboardingS
                   (Boolean(state.aocpv?.completedAt) ||
                     (authSession?.role === 'AO' &&
                       Boolean(state.documents.aocpv_customer_selfie) &&
-                      Boolean(state.documents.aocpv_home_image) &&
-                      Boolean(state.documents.aocpv_other_image)) ||
+                      Boolean(state.documents.aocpv_home_image)) ||
                     state.stageNotice?.targetStep === 'post-aocpv-loan-summary'),
                 <PostAocpvLoanSummaryScreen
                   state={state}
                   userRole={authSession?.role}
                   aoDisplayName={authSession?.displayName}
                   onChange={setState}
-                  onBack={() => goTo('aocpv-verification')}
+                  onBack={() => goTo('personal-info')}
+                  onSentBackToRo={() => {
+                    localStorage.removeItem(STORAGE_KEY);
+                    navigate('/applications', { replace: true });
+                  }}
                   onNext={(updatedState) => {
                     if (authSession?.role === 'AO') {
                       const doneId = updatedState.applicationId || state.applicationId;
@@ -618,7 +664,7 @@ function OnboardingShell({ isAuthenticated, authSession, onLogout }: OnboardingS
               )}
             />
 
-            {/* 10d. Branch Manager (BM) Read-Only Review, Loan Up/Downsize & Approve/Reject */}
+            {/* 10e. Branch Manager (BM) Read-Only Review, Loan Up/Downsize & Approve/Reject */}
             <Route
               path={SCREEN_PATHS['bm-review']}
               element={guard(
@@ -639,24 +685,11 @@ function OnboardingShell({ isAuthenticated, authSession, onLogout }: OnboardingS
                       : goTo('post-aocpv-loan-summary')
                   }
                   onBackToApps={() => navigate('/applications')}
+                  onSentBackToAo={() => {
+                    localStorage.removeItem(STORAGE_KEY);
+                    navigate('/applications', { replace: true });
+                  }}
                   onNext={(updatedState) => goTo('bank-method', updatedState)}
-                />
-              )}
-            />
-
-            {/* 11. Personal Information */}
-            <Route
-              path={SCREEN_PATHS['personal-info']}
-              element={guard(
-                hasApp &&
-                  hasBasicImages &&
-                  ((state.bmDecision?.decision === 'APPROVED' && state.status !== 'REJECTED') ||
-                    state.stageNotice?.targetStep === 'personal-info'),
-                <PersonalInfoScreen
-                  state={state}
-                  onChange={setState}
-                  onBack={() => goTo('bm-review')}
-                  onSubmit={() => goTo('bank-method')}
                 />
               )}
             />
@@ -675,9 +708,7 @@ function OnboardingShell({ isAuthenticated, authSession, onLogout }: OnboardingS
                 <BankMethodScreen
                   state={state}
                   onChange={setState}
-                  onBack={() =>
-                    state.personalInfo.fatherName ? goTo('personal-info') : goTo('bm-review')
-                  }
+                  onBack={() => goTo('bm-review')}
                   onOpenSuryoday={() => goTo('open-savings-account')}
                   onOtherBank={() => goTo('select-bank-account')}
                 />
@@ -790,6 +821,7 @@ function OnboardingShell({ isAuthenticated, authSession, onLogout }: OnboardingS
                 <ApplicationReviewScreen
                   state={state}
                   userRole={authSession?.role}
+                  bmDisplayName={authSession?.displayName}
                   onChange={setState}
                   onBack={() => goTo('leegality-signed')}
                   onDisbursed={() => navigate(SCREEN_PATHS['loan-disbursed'])}

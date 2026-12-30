@@ -14,6 +14,7 @@ import {
   Minus,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   TrendingUp,
   Users,
@@ -23,6 +24,7 @@ import {
 import {
   OnboardingState,
   PersonAddress,
+  ScreenId,
   UploadedDocMeta,
   UserRole,
 } from '../../types/onboarding';
@@ -31,6 +33,12 @@ import { calculateEmi, calculateProcessingFee, formatINR } from '../../utils/loa
 import { maskAadhaarDisplay } from '../../utils/validators';
 import { AppHeader } from '../common/AppHeader';
 import { StepProgressBar } from '../common/StepProgressBar';
+import { SendBackModal, SendBackStageOption } from '../common/SendBackModal';
+
+const BM_TO_AO_STAGES: SendBackStageOption[] = [
+  { step: 'aocpv-verification', label: 'AOCPV Verification (Photos, GPS & Remarks)' },
+  { step: 'post-aocpv-loan-summary', label: 'AOCPV Loan Summary (Amount & Downsize)' },
+];
 
 interface BmReviewScreenProps {
   state: OnboardingState;
@@ -39,6 +47,7 @@ interface BmReviewScreenProps {
   onChange: (updater: (prev: OnboardingState) => OnboardingState) => void;
   onBack: () => void;
   onBackToApps: () => void;
+  onSentBackToAo?: (applicationId: string) => void;
   onNext: (updatedState: OnboardingState) => void;
 }
 
@@ -71,6 +80,7 @@ export const BmReviewScreen: React.FC<BmReviewScreenProps> = ({
   onChange,
   onBack,
   onBackToApps,
+  onSentBackToAo,
   onNext,
 }) => {
   const isBmRole = userRole === 'BM';
@@ -90,6 +100,8 @@ export const BmReviewScreen: React.FC<BmReviewScreenProps> = ({
   );
   const [reason, setReason] = useState<string>(state.bmDecision?.reason || '');
   const [submitting, setSubmitting] = useState<'APPROVED' | 'REJECTED' | null>(null);
+  const [sendBackOpen, setSendBackOpen] = useState(false);
+  const [sendingBack, setSendingBack] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [previewDoc, setPreviewDoc] = useState<UploadedDocMeta | null>(null);
@@ -202,6 +214,11 @@ export const BmReviewScreen: React.FC<BmReviewScreenProps> = ({
       email: state.email?.value || '—',
       pan: state.panNumber || '—',
       aadhaar: state.aadhaar?.value ? maskAadhaarDisplay(state.aadhaar.value) : '—',
+      aadhaarAuthLabel: state.faceAuth?.verified
+        ? 'Face RD Verified'
+        : state.aadhaar?.verified
+          ? 'OTP Verified'
+          : 'Pending',
       address: applicantCurrent || state.permanentAddress || '—',
     },
     {
@@ -212,6 +229,11 @@ export const BmReviewScreen: React.FC<BmReviewScreenProps> = ({
       email: coApp?.email || '—',
       pan: coApp?.panNumber || '—',
       aadhaar: coApp?.aadhaar?.value ? maskAadhaarDisplay(coApp.aadhaar.value) : '—',
+      aadhaarAuthLabel: coApp?.faceAuth?.verified
+        ? 'Face RD Verified'
+        : coApp?.aadhaar?.verified
+          ? 'OTP Verified'
+          : 'Pending',
       address: coCurrent || coApp?.permanentAddress || '—',
     },
   ];
@@ -485,6 +507,9 @@ export const BmReviewScreen: React.FC<BmReviewScreenProps> = ({
                   <p className="truncate">
                     <span className="text-[#64759A]">Aadhaar:</span>{' '}
                     <span className="font-mono text-[#0F172A]">{person.aadhaar}</span>
+                    <span className="ml-1 text-[9.5px] font-bold text-[#0D8A4E]">
+                      ({person.aadhaarAuthLabel})
+                    </span>
                   </p>
                 </div>
                 <p className="text-[11px] text-[#475467] leading-snug">
@@ -578,6 +603,14 @@ export const BmReviewScreen: React.FC<BmReviewScreenProps> = ({
                     <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-slate-900/65 text-white flex items-center justify-center">
                       <ExternalLink className="w-2.5 h-2.5" />
                     </span>
+                    {doc.gpsLat != null && doc.gpsLng != null && (
+                      <div className="absolute inset-x-0 bottom-0 bg-slate-900/80 px-1.5 py-0.5 text-[9px] font-mono font-semibold text-white flex items-center justify-center gap-1 truncate">
+                        <MapPin className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                        <span className="truncate">
+                          {doc.gpsLat}, {doc.gpsLng}
+                        </span>
+                      </div>
+                    )}
                   </div>
                   <p className="text-[11px] font-bold text-[#0F172A] truncate">
                     {SLOT_LABELS[doc.slot] || doc.slot}
@@ -607,25 +640,36 @@ export const BmReviewScreen: React.FC<BmReviewScreenProps> = ({
       {/* Bottom Action Bar */}
       <div className="apk-cta-dock">
         {isBmRole ? (
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-2">
             <button
               type="button"
-              disabled={Boolean(submitting)}
-              onClick={() => handleDecision('REJECTED')}
-              className="min-h-12 py-3 px-4 rounded-2xl border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+              disabled={Boolean(submitting) || sendingBack}
+              onClick={() => setSendBackOpen(true)}
+              className="w-full min-h-11 py-2.5 px-4 rounded-2xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
-              <XCircle className="w-4 h-4" />
-              {submitting === 'REJECTED' ? 'Rejecting...' : 'Reject Case'}
+              <RotateCcw className="w-3.5 h-3.5" />
+              Move Back to AO
             </button>
-            <button
-              type="button"
-              disabled={Boolean(submitting)}
-              onClick={() => handleDecision('APPROVED')}
-              className="min-h-12 py-3 px-4 rounded-2xl bg-[#0D8A4E] hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-60"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              {submitting === 'APPROVED' ? 'Approving...' : 'Approve Case'}
-            </button>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={Boolean(submitting) || sendingBack}
+                onClick={() => handleDecision('REJECTED')}
+                className="min-h-12 py-3 px-4 rounded-2xl border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <XCircle className="w-4 h-4" />
+                {submitting === 'REJECTED' ? 'Rejecting...' : 'Reject Case'}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(submitting) || sendingBack}
+                onClick={() => handleDecision('APPROVED')}
+                className="min-h-12 py-3 px-4 rounded-2xl bg-[#0D8A4E] hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-60"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                {submitting === 'APPROVED' ? 'Approving...' : 'Approve Case'}
+              </button>
+            </div>
           </div>
         ) : (
           <button
@@ -640,6 +684,40 @@ export const BmReviewScreen: React.FC<BmReviewScreenProps> = ({
           </button>
         )}
       </div>
+
+      <SendBackModal
+        open={sendBackOpen}
+        title="Move Case Back to AO"
+        subtitle="Return this application to the Assessment Officer (AO) so they can update AOCPV details and re-submit to BM."
+        confirmLabel="Move Back to AO"
+        stageOptions={BM_TO_AO_STAGES}
+        defaultStage="aocpv-verification"
+        initialReason={reason}
+        submitting={sendingBack}
+        onClose={() => setSendBackOpen(false)}
+        onConfirm={async (payload: { reason: string; targetStep?: ScreenId }) => {
+          if (!state.applicationId) return;
+          setSendingBack(true);
+          setError('');
+          try {
+            const target =
+              payload.targetStep === 'post-aocpv-loan-summary'
+                ? 'post-aocpv-loan-summary'
+                : 'aocpv-verification';
+            await api.sendBackToAo(state.applicationId, {
+              reason: payload.reason,
+              targetStep: target,
+              sentBackBy: bmDisplayName,
+            });
+            setSendBackOpen(false);
+            onSentBackToAo?.(state.applicationId);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Unable to move case back to AO.');
+          } finally {
+            setSendingBack(false);
+          }
+        }}
+      />
 
       {previewDoc && (
         <div

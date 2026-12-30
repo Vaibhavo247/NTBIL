@@ -6,10 +6,21 @@ import {
   OnboardingState,
   ScreenId,
   UploadedDocMeta,
+  VideoPdState,
 } from '../types/onboarding';
 
+const API_BASE = ((import.meta as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || '').replace(
+  /\/+$/,
+  ''
+);
+
+export function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${API_BASE}${path.startsWith('/') ? '' : '/'}${path}`;
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, options);
+  const res = await fetch(resolveApiUrl(url), options);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
@@ -60,6 +71,41 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pan, role }),
+    });
+  },
+
+  getFaceRdOptions(aadhaarOrVid: string, role: 'applicant' | 'coApplicant' = 'applicant') {
+    return request<{
+      txnId: string;
+      pidOptionsXml: string;
+      env: 'P' | 'PP';
+      packageName: string;
+      intentAction: string;
+    }>('/api/kyc/face-rd/options', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ aadhaarOrVid, role }),
+    });
+  },
+
+  verifyFaceRd(payload: {
+    aadhaarOrVid: string;
+    txnId: string;
+    pidDataXml?: string;
+    sandbox?: boolean;
+    role?: 'applicant' | 'coApplicant';
+  }) {
+    return request<{
+      verified: boolean;
+      txnId: string;
+      mode: 'native-rd' | 'sandbox';
+      errCode: string;
+      errInfo: string;
+      verifiedAt: string;
+    }>('/api/kyc/face-rd/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
     });
   },
 
@@ -478,6 +524,94 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+  },
+
+  sendBackToRo(
+    id: string,
+    payload: {
+      reason: string;
+      targetStep?: ScreenId;
+      sentBackBy?: string;
+    }
+  ) {
+    return request<{
+      id: string;
+      status: OnboardingState['status'];
+      currentStep: ScreenId;
+      data: OnboardingState;
+      updatedAt: string;
+    }>(`/api/ao/applications/${encodeURIComponent(id)}/send-back-to-ro`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  sendBackToAo(
+    id: string,
+    payload: {
+      reason: string;
+      targetStep?: 'aocpv-verification' | 'post-aocpv-loan-summary';
+      sentBackBy?: string;
+    }
+  ) {
+    return request<{
+      id: string;
+      status: OnboardingState['status'];
+      currentStep: ScreenId;
+      data: OnboardingState;
+      updatedAt: string;
+    }>(`/api/bm/applications/${encodeURIComponent(id)}/send-back-to-ao`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async submitBmVideoPd(
+    id: string,
+    payload: {
+      blob: Blob;
+      fileName: string;
+      conductedBy?: string;
+      remarks?: string;
+      durationSec?: number;
+      gps?: { lat: number; lng: number; accuracy: number } | null;
+      checklist?: {
+        identityConfirmed: boolean;
+        termsExplained: boolean;
+        businessConfirmed: boolean;
+      };
+    }
+  ): Promise<{ id: string; videoPd: VideoPdState; document: UploadedDocMeta }> {
+    const form = new FormData();
+    form.append('file', payload.blob, payload.fileName);
+    if (payload.conductedBy) form.append('conductedBy', payload.conductedBy);
+    if (payload.remarks) form.append('remarks', payload.remarks);
+    if (payload.durationSec != null) form.append('durationSec', String(payload.durationSec));
+    if (payload.gps) {
+      form.append('gpsLat', String(payload.gps.lat));
+      form.append('gpsLng', String(payload.gps.lng));
+      form.append('gpsAccuracy', String(payload.gps.accuracy));
+    }
+    if (payload.checklist) {
+      form.append('identityConfirmed', String(payload.checklist.identityConfirmed));
+      form.append('termsExplained', String(payload.checklist.termsExplained));
+      form.append('businessConfirmed', String(payload.checklist.businessConfirmed));
+    }
+
+    const res = await fetch(
+      resolveApiUrl(`/api/bm/applications/${encodeURIComponent(id)}/video-pd`),
+      {
+        method: 'POST',
+        body: form,
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error((data as { error?: string }).error || 'Failed to upload Video PD.');
+    }
+    return data as { id: string; videoPd: VideoPdState; document: UploadedDocMeta };
   },
 
   listUnderwriterApplications() {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, CheckCircle2, ChevronRight, Info, Store, User } from 'lucide-react';
+import { Camera, CheckCircle2, ChevronRight, MapPin, Store, User } from 'lucide-react';
 import { OnboardingState } from '../../types/onboarding';
 import { api } from '../../api/client';
 import { AppHeader } from '../common/AppHeader';
@@ -108,17 +108,27 @@ export const UploadImagesScreen: React.FC<UploadImagesScreenProps> = ({
           <div className="flex flex-col items-center text-center">
             <div className="relative mb-3">
               {selfieDoc ? (
-                <img
-                  src={selfieDoc.fileUrl}
-                  alt="Captured customer selfie"
-                  className="w-20 h-20 rounded-full object-cover border-2 border-[#0D8A4E]"
-                />
+                <div className="relative w-28 h-24 rounded-2xl overflow-hidden border-2 border-[#0D8A4E] shadow-sm">
+                  <img
+                    src={selfieDoc.fileUrl}
+                    alt="Captured customer selfie"
+                    className="w-full h-full object-cover"
+                  />
+                  {selfieDoc.gpsLat != null && selfieDoc.gpsLng != null && (
+                    <div className="absolute inset-x-0 bottom-0 bg-slate-900/80 backdrop-blur-[1px] px-1.5 py-0.5 text-[9.5px] font-mono font-semibold text-white flex items-center justify-center gap-1 truncate">
+                      <MapPin className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                      <span className="truncate">
+                        {selfieDoc.gpsLat}, {selfieDoc.gpsLng}
+                      </span>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <div className="w-20 h-20 rounded-full flex items-center justify-center border-2 border-dashed bg-[#F7F9FC] border-[#CBD5E1] text-slate-400">
                   <User className="w-9 h-9" />
                 </div>
               )}
-              <span className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-[#1D6CF2] text-white flex items-center justify-center shadow-sm border-2 border-white">
+              <span className="absolute -top-1.5 -right-1.5 w-7 h-7 rounded-full bg-[#1D6CF2] text-white flex items-center justify-center shadow-sm border-2 border-white">
                 <Camera className="w-3.5 h-3.5" />
               </span>
             </div>
@@ -158,17 +168,27 @@ export const UploadImagesScreen: React.FC<UploadImagesScreenProps> = ({
           <div className="flex flex-col items-center text-center">
             <div className="relative mb-3">
               {businessDoc ? (
-                <img
-                  src={businessDoc.fileUrl}
-                  alt="Captured business storefront"
-                  className="w-20 h-20 rounded-full object-cover border-2 border-[#0D8A4E]"
-                />
+                <div className="relative w-28 h-24 rounded-2xl overflow-hidden border-2 border-[#0D8A4E] shadow-sm">
+                  <img
+                    src={businessDoc.fileUrl}
+                    alt="Captured business storefront"
+                    className="w-full h-full object-cover"
+                  />
+                  {businessDoc.gpsLat != null && businessDoc.gpsLng != null && (
+                    <div className="absolute inset-x-0 bottom-0 bg-slate-900/80 backdrop-blur-[1px] px-1.5 py-0.5 text-[9.5px] font-mono font-semibold text-white flex items-center justify-center gap-1 truncate">
+                      <MapPin className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                      <span className="truncate">
+                        {businessDoc.gpsLat}, {businessDoc.gpsLng}
+                      </span>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <div className="w-20 h-20 rounded-full flex items-center justify-center border-2 border-dashed bg-[#F7F9FC] border-[#CBD5E1] text-slate-400">
                   <Store className="w-8 h-8" />
                 </div>
               )}
-              <span className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-[#1D6CF2] text-white flex items-center justify-center shadow-sm border-2 border-white">
+              <span className="absolute -top-1.5 -right-1.5 w-7 h-7 rounded-full bg-[#1D6CF2] text-white flex items-center justify-center shadow-sm border-2 border-white">
                 <Camera className="w-3.5 h-3.5" />
               </span>
             </div>
@@ -193,24 +213,15 @@ export const UploadImagesScreen: React.FC<UploadImagesScreenProps> = ({
           </div>
         </div>
 
-        {/* RBI Digital Lending Norms */}
-        <div className="apk-callout-info">
-          <div className="flex items-start gap-2.5">
-            <div className="w-6 h-6 rounded-full bg-[#0A2E6E] text-white flex items-center justify-center shrink-0 mt-0.5">
-              <Info className="w-3.5 h-3.5" />
-            </div>
-            <p className="text-[11.5px] text-[#475467] leading-relaxed">
-              <strong className="text-[#0F172A]">RBI Digital Lending Norms:</strong> Photos must be
-              taken in real-time at the business premises with live GPS coordinates attached.
-            </p>
-          </div>
-          <div className="mt-2.5 pt-2 border-t border-[#DBEAFE] flex items-center justify-between text-[10.5px]">
+        {/* GPS Status Indicator */}
+        <div className="apk-callout-info py-2.5">
+          <div className="flex items-center justify-between text-[11px]">
             <span className="inline-flex items-center gap-1.5 font-bold text-[#0D8A4E]">
               <span className="w-1.5 h-1.5 rounded-full bg-[#0D8A4E]" />
               {gpsCoords ? `GPS Active (±${gpsCoords.acc}m)` : 'GPS Ready on Capture'}
             </span>
             <span className="text-[#64759A] font-mono tabular-nums">
-              {gpsCoords ? `${gpsCoords.lat}° N, ${gpsCoords.lng}° E` : 'Location permission optional'}
+              {gpsCoords ? `${gpsCoords.lat}° N, ${gpsCoords.lng}° E` : 'Location required on capture'}
             </span>
           </div>
         </div>
@@ -236,6 +247,8 @@ export const UploadImagesScreen: React.FC<UploadImagesScreenProps> = ({
         open={activeSlot !== null}
         title={activeSlot === 'customer_selfie' ? 'Customer Live Selfie' : 'Commercial Unit Storefront'}
         facingMode={activeSlot === 'customer_selfie' ? 'user' : 'environment'}
+        requireLocation={true}
+        allowManualLocation={true}
         onClose={() => setActiveSlot(null)}
         onCapture={handleCaptureUpload}
       />

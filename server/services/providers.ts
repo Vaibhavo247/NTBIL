@@ -1,4 +1,20 @@
 // Pluggable provider adapters and Indian KYC format / checksum validators
+import { uatRequest } from './uatClient.js';
+import {
+  isNtbilBridgeMode,
+  isExternalWebMode,
+  externalWebSendMobileOtp,
+  externalWebValidateOnly,
+  externalWebValidateAndEstablish,
+  externalWebRequest,
+} from './externalWebClient.js';
+import {
+  isEsbMode,
+  esbSendMobileOtp,
+  esbValidateMobileOtp,
+  esbSendAadhaarOtp,
+  esbVerifyAadhaarOtp,
+} from './esbClient.js';
 
 const VERHOEFF_D = [
   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
@@ -451,4 +467,431 @@ export async function verifyProteanEsignGateway(input: {
     signedAt,
   };
 }
+
+export interface FaceRdOptionsResult {
+  txnId: string;
+  pidOptionsXml: string;
+  env: 'P' | 'PP';
+  packageName: string;
+  intentAction: string;
+}
+
+export interface FaceRdVerifyResult {
+  verified: boolean;
+  txnId: string;
+  mode: 'native-rd' | 'sandbox';
+  errCode: string;
+  errInfo: string;
+  verifiedAt: string;
+  error?: string;
+}
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export function buildFaceRdPidOptions(input: {
+  txnId: string;
+  wadh?: string;
+  env?: 'P' | 'PP';
+}): FaceRdOptionsResult {
+  const env: 'P' | 'PP' =
+    input.env || (process.env.UIDAI_FACE_RD_ENV === 'PP' ? 'PP' : 'P');
+  const wadh = input.wadh ?? process.env.UIDAI_FACE_RD_WADH ?? '';
+  const safeTxnId = escapeXmlAttr(input.txnId);
+  const safeWadh = escapeXmlAttr(wadh);
+
+  const pidOptionsXml =
+    `<?xml version="1.0" encoding="UTF-8"?>` +
+    `<PidOptions ver="1.0" env="${env}">` +
+    `<Opts fCount="1" fType="2" format="0" pidVer="2.0" timeout="30000" otp="" wadh="${safeWadh}" posh=""/>` +
+    `<CustOpts><Param name="txnId" value="${safeTxnId}"/></CustOpts>` +
+    `</PidOptions>`;
+
+  return {
+    txnId: input.txnId,
+    pidOptionsXml,
+    env,
+    packageName: 'in.gov.uidai.facerd',
+    intentAction: 'in.gov.uidai.rdservice.face.CAPTURE',
+  };
+}
+
+export function verifyFaceRdPidData(input: {
+  aadhaarOrVid: string;
+  txnId: string;
+  pidDataXml?: string;
+  sandbox?: boolean;
+}): FaceRdVerifyResult {
+  const clean = input.aadhaarOrVid.replace(/\s+/g, '');
+  const verifiedAt = new Date().toISOString();
+
+  if (!isValidAadhaarOrVid(clean)) {
+    return {
+      verified: false,
+      txnId: input.txnId,
+      mode: input.sandbox ? 'sandbox' : 'native-rd',
+      errCode: '999',
+      errInfo: 'Invalid Aadhaar or VID format.',
+      verifiedAt,
+      error: 'Invalid Aadhaar (12-digit Verhoeff) or 16-digit VID.',
+    };
+  }
+
+  if (input.sandbox && !input.pidDataXml) {
+    return {
+      verified: true,
+      txnId: input.txnId,
+      mode: 'sandbox',
+      errCode: '0',
+      errInfo: 'Face RD Sandbox Verified',
+      verifiedAt,
+    };
+  }
+
+  const xml = (input.pidDataXml || '').trim();
+  if (!xml) {
+    return {
+      verified: false,
+      txnId: input.txnId,
+      mode: 'native-rd',
+      errCode: '400',
+      errInfo: 'Missing PidData XML from AadhaarFaceRD.',
+      verifiedAt,
+      error: 'Missing PidData XML from AadhaarFaceRD.',
+    };
+  }
+
+  const respTagMatch = xml.match(/<Resp\b([^>]*)\/?>/i);
+  if (!respTagMatch) {
+    return {
+      verified: false,
+      txnId: input.txnId,
+      mode: 'native-rd',
+      errCode: '400',
+      errInfo: 'Invalid PidData XML: <Resp> element not found.',
+      verifiedAt,
+      error: 'Invalid Face RD response XML (<Resp> element missing).',
+    };
+  }
+
+  const attrs = respTagMatch[1];
+  const errCodeMatch = attrs.match(/\berrCode\s*=\s*["']([^"']*)["']/i);
+  const errInfoMatch = attrs.match(/\berrInfo\s*=\s*["']([^"']*)["']/i);
+  const errCode = (errCodeMatch?.[1] || '').trim();
+  const errInfo = (errInfoMatch?.[1] || '').trim();
+
+  if (errCode !== '0') {
+    return {
+      verified: false,
+      txnId: input.txnId,
+      mode: 'native-rd',
+      errCode: errCode || 'UNKNOWN',
+      errInfo: errInfo || 'Face authentication failed.',
+      verifiedAt,
+      error: errInfo
+        ? `Face RD failed (${errCode}): ${errInfo}`
+        : `Face RD failed with error code ${errCode || 'UNKNOWN'}.`,
+    };
+  }
+
+  return {
+    verified: true,
+    txnId: input.txnId,
+    mode: 'native-rd',
+    errCode: '0',
+    errInfo: errInfo || 'Success',
+    verifiedAt,
+  };
+}
+
+/* ---------------- Suryoday UAT Backend Adapters (UAT_MODE=true) ---------------- */
+
+export async function sendOtpUat(input: {
+  channel: 'mobile' | 'email' | 'aadhaar' | 'protean';
+  target: string;
+  ssoToken?: string;
+  bearerToken?: string;
+}) {
+  if (isEsbMode()) {
+    if (input.channel === 'aadhaar' || input.channel === 'protean') {
+      return esbSendAadhaarOtp(input.target);
+    }
+    const { sessionId, raw } = await esbSendMobileOtp(input.target);
+    return { ...raw, sessionId };
+  }
+
+  if (isNtbilBridgeMode()) {
+    if (input.channel === 'aadhaar' || input.channel === 'protean') {
+      return uatRequest<Record<string, unknown>>({
+        path: '/api/ntbil/ekyc-otp',
+        body: { aadharNumber: input.target },
+        encrypt: false,
+      });
+    }
+    const { correlationId, raw } = await externalWebSendMobileOtp(input.target);
+    return { ...raw, sessionId: correlationId };
+  }
+
+  if (isExternalWebMode()) {
+    if (input.channel === 'email') {
+      return externalWebRequest<Record<string, unknown>>({
+        path: '/send-email-otp',
+        body: { Data: { EmailId: input.target, EmailFlag: 'Y', SmsFlag: 'N' } },
+      });
+    }
+    if (input.channel === 'aadhaar' || input.channel === 'protean') {
+      return externalWebRequest<Record<string, unknown>>({
+        path: '/ekyc-otp',
+        body: { aadharNumber: input.target },
+      });
+    }
+    const { correlationId, raw } = await externalWebSendMobileOtp(input.target);
+    return { ...raw, sessionId: correlationId };
+  }
+
+  if (input.channel === 'email') {
+    return uatRequest<Record<string, unknown>>({
+      path: '/api/send-email-otp',
+      body: { email: input.target },
+      ssoToken: input.ssoToken,
+      bearerToken: input.bearerToken,
+    });
+  }
+  if (input.channel === 'aadhaar' || input.channel === 'protean') {
+    return uatRequest<Record<string, unknown>>({
+      path: '/api/ekyc-otp',
+      body: { aadharNumber: input.target },
+      ssoToken: input.ssoToken,
+      bearerToken: input.bearerToken,
+    });
+  }
+  return uatRequest<Record<string, unknown>>({
+    path: '/api/send-otp',
+    body: { mobileNumber: input.target },
+    ssoToken: input.ssoToken,
+    bearerToken: input.bearerToken,
+  });
+}
+
+export async function verifyOtpUat(input: {
+  channel?: string;
+  target?: string;
+  sessionId: string;
+  code: string;
+  ssoToken?: string;
+  bearerToken?: string;
+}) {
+  if (isEsbMode()) {
+    if (input.channel === 'aadhaar' || input.channel === 'protean') {
+      return esbVerifyAadhaarOtp({
+        aadhaarOrVid: input.target || '',
+        otp: input.code,
+        stan: input.sessionId,
+      });
+    }
+    return esbValidateMobileOtp(input.code, input.sessionId);
+  }
+
+  if (isNtbilBridgeMode()) {
+    if (input.channel === 'aadhaar' || input.channel === 'protean') {
+      return uatRequest<Record<string, unknown>>({
+        path: '/api/ntbil/ekyc-v2',
+        body: {
+          type: 'OTP',
+          otp: input.code,
+          stan: input.sessionId,
+          aadhaarNumber: input.target,
+        },
+        encrypt: false,
+      });
+    }
+    await externalWebValidateOnly({
+      otp: input.code,
+      mobileNumber: input.target,
+      correlationId: input.sessionId,
+    });
+    return { verified: true, isOtpVerified: true };
+  }
+
+  if (isExternalWebMode()) {
+    if (input.channel === 'email') {
+      return externalWebRequest<Record<string, unknown>>({
+        path: '/validate-email-otp',
+        body: { otp: input.code, sessionId: input.sessionId, email: input.target },
+      });
+    }
+    if (input.channel === 'aadhaar' || input.channel === 'protean') {
+      return externalWebRequest<Record<string, unknown>>({
+        path: '/ekyc-v2',
+        body: {
+          type: 'OTP',
+          otp: input.code,
+          stan: input.sessionId,
+          aadhaarNumber: input.target,
+          isWeb: true,
+        },
+      });
+    }
+    const session = await externalWebValidateAndEstablish({
+      otp: input.code,
+      mobileNumber: input.target,
+      correlationId: input.sessionId,
+    });
+    return { verified: true, isOtpVerified: true, session };
+  }
+
+  if (input.channel === 'email') {
+    return uatRequest<Record<string, unknown>>({
+      path: '/api/validate-email-otp',
+      body: { otp: input.code, sessionId: input.sessionId, email: input.target },
+      ssoToken: input.ssoToken,
+      bearerToken: input.bearerToken,
+    });
+  }
+  if (input.channel === 'aadhaar' || input.channel === 'protean') {
+    return uatRequest<Record<string, unknown>>({
+      path: '/api/ekyc-v2',
+      body: {
+        type: 'OTP',
+        otp: input.code,
+        stan: input.sessionId,
+        aadhaarNumber: input.target,
+        isWeb: true,
+      },
+      ssoToken: input.ssoToken,
+      bearerToken: input.bearerToken,
+    });
+  }
+  return uatRequest<Record<string, unknown>>({
+    path: '/api/validate-otp',
+    body: { otp: input.code, sessionId: input.sessionId, mobileNumber: input.target },
+    ssoToken: input.ssoToken,
+    bearerToken: input.bearerToken,
+  });
+}
+
+export async function verifyPanUat(input: {
+  pan: string;
+  role: 'applicant' | 'coApplicant';
+  bearerToken?: string;
+}) {
+  if (isNtbilBridgeMode()) {
+    return uatRequest<Record<string, unknown>>({
+      path: '/api/ntbil/pan-verify',
+      body: { panNumber: input.pan.toUpperCase(), role: input.role },
+      encrypt: false,
+    });
+  }
+  if (isExternalWebMode()) {
+    return externalWebRequest<Record<string, unknown>>({
+      path: '/PanCardVerification',
+      body: { panNumber: input.pan.toUpperCase(), role: input.role },
+    });
+  }
+  return uatRequest<Record<string, unknown>>({
+    path: '/api/PanCardVerification',
+    body: { panNumber: input.pan.toUpperCase(), role: input.role },
+    bearerToken: input.bearerToken,
+  });
+}
+
+export async function verifyFaceRdUat(input: {
+  aadhaarOrVid: string;
+  txnId: string;
+  pidDataXml?: string;
+  ssoToken?: string;
+  bearerToken?: string;
+}) {
+  return uatRequest<Record<string, unknown>>({
+    path: '/api/ekyc-v2',
+    body: {
+      type: 'FACEAUTH',
+      pidXml: input.pidDataXml,
+      aadhaarNumber: input.aadhaarOrVid,
+      stan: input.txnId,
+      isWeb: true,
+    },
+    ssoToken: input.ssoToken,
+    bearerToken: input.bearerToken,
+  });
+}
+
+export async function verifyUdyamUat(input: {
+  udyamNumber: string;
+  bearerToken?: string;
+}) {
+  return uatRequest<Record<string, unknown>>({
+    path: '/api/udhyamAadhar',
+    body: { udyamNumber: input.udyamNumber },
+    bearerToken: input.bearerToken,
+  });
+}
+
+export async function evaluateBreUat(input: {
+  stage?: string;
+  payload: Record<string, unknown>;
+  bearerToken?: string;
+}) {
+  const stage = input.stage || '1';
+  return uatRequest<Record<string, unknown>>({
+    path: `/api/bre/status/${encodeURIComponent(stage)}`,
+    body: input.payload,
+    bearerToken: input.bearerToken,
+  });
+}
+
+export async function pennyDropUat(input: {
+  accountNumber: string;
+  ifsc: string;
+  accountHolderName?: string;
+  bearerToken?: string;
+}) {
+  return uatRequest<Record<string, unknown>>({
+    path: '/api/pennyDropAccountVerification',
+    body: input,
+    bearerToken: input.bearerToken,
+  });
+}
+
+export async function openSavingsAccountUat(input: {
+  payload: Record<string, unknown>;
+  bearerToken?: string;
+}) {
+  return uatRequest<Record<string, unknown>>({
+    path: '/api/openSavingAccount',
+    body: input.payload,
+    bearerToken: input.bearerToken,
+  });
+}
+
+export async function aoDecisionUat(input: {
+  payload: Record<string, unknown>;
+  ssoToken?: string;
+  bearerToken?: string;
+}) {
+  return uatRequest<Record<string, unknown>>({
+    path: '/api/ao_decision',
+    body: input.payload,
+    ssoToken: input.ssoToken,
+    bearerToken: input.bearerToken,
+  });
+}
+
+export async function processLoanUat(input: {
+  payload: Record<string, unknown>;
+  bearerToken?: string;
+}) {
+  return uatRequest<Record<string, unknown>>({
+    path: '/api/process-loan',
+    body: input.payload,
+    bearerToken: input.bearerToken,
+  });
+}
+
+
 

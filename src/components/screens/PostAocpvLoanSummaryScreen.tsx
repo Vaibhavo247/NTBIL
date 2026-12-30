@@ -6,13 +6,26 @@ import {
   Clock,
   FileText,
   IndianRupee,
+  RotateCcw,
   TrendingUp,
 } from 'lucide-react';
-import { OnboardingState, UserRole } from '../../types/onboarding';
+import { OnboardingState, ScreenId, UserRole } from '../../types/onboarding';
 import { api } from '../../api/client';
 import { calculateEmi, calculateProcessingFee, formatINR } from '../../utils/loanCalculator';
 import { AppHeader } from '../common/AppHeader';
 import { StepProgressBar } from '../common/StepProgressBar';
+import { SendBackModal, SendBackStageOption } from '../common/SendBackModal';
+
+const AO_TO_RO_STAGES: SendBackStageOption[] = [
+  { step: 'upload-images', label: 'Upload Images (Business & Customer Photos)' },
+  { step: 'applicant-kyc', label: 'Applicant KYC Details' },
+  { step: 'applicant-address', label: 'Applicant Address' },
+  { step: 'co-applicant-kyc', label: 'Co-Applicant KYC Details' },
+  { step: 'co-applicant-address', label: 'Co-Applicant Address' },
+  { step: 'bre-check', label: 'CRIF / BRE Eligibility' },
+  { step: 'select-loan-amount', label: 'Select Loan Amount' },
+  { step: 'review-loan-summary', label: 'Loan Summary' },
+];
 
 interface PostAocpvLoanSummaryScreenProps {
   state: OnboardingState;
@@ -20,6 +33,7 @@ interface PostAocpvLoanSummaryScreenProps {
   aoDisplayName?: string;
   onChange: (updater: (prev: OnboardingState) => OnboardingState) => void;
   onBack: () => void;
+  onSentBackToRo?: (applicationId: string) => void;
   onNext: (updatedState: OnboardingState) => void;
 }
 
@@ -39,9 +53,12 @@ export const PostAocpvLoanSummaryScreen: React.FC<PostAocpvLoanSummaryScreenProp
   aoDisplayName = 'AO Field Officer',
   onChange,
   onBack,
+  onSentBackToRo,
   onNext,
 }) => {
   const isAoRole = userRole === 'AO';
+  const [sendBackOpen, setSendBackOpen] = useState(false);
+  const [sendingBack, setSendingBack] = useState(false);
   const originalAmount = state.downsizeDetails?.originalAmount || state.loanAmount;
   const maxAllowed = Math.max(MIN_LOAN, originalAmount);
 
@@ -341,10 +358,21 @@ export const PostAocpvLoanSummaryScreen: React.FC<PostAocpvLoanSummaryScreenProp
         )}
       </div>
 
-      <div className="apk-cta-dock">
+      <div className="apk-cta-dock space-y-2">
+        {isAoRole && (
+          <button
+            type="button"
+            disabled={submitting || sendingBack}
+            onClick={() => setSendBackOpen(true)}
+            className="w-full min-h-11 py-2.5 px-4 rounded-2xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Move Back to RO
+          </button>
+        )}
         <button
           type="button"
-          disabled={!canProceed}
+          disabled={!canProceed || sendingBack}
           onClick={handleProceed}
           className="apk-btn-primary"
         >
@@ -360,6 +388,35 @@ export const PostAocpvLoanSummaryScreen: React.FC<PostAocpvLoanSummaryScreenProp
           <ChevronRight className="w-4 h-4" />
         </button>
       </div>
+
+      <SendBackModal
+        open={sendBackOpen}
+        title="Move Case Back to RO"
+        subtitle="Return this application to the Relationship Officer (RO) so they can update details and re-submit for AOCPV."
+        confirmLabel="Move Back to RO"
+        stageOptions={AO_TO_RO_STAGES}
+        defaultStage="upload-images"
+        submitting={sendingBack}
+        onClose={() => setSendBackOpen(false)}
+        onConfirm={async (payload: { reason: string; targetStep?: ScreenId }) => {
+          if (!state.applicationId) return;
+          setSendingBack(true);
+          setError('');
+          try {
+            await api.sendBackToRo(state.applicationId, {
+              reason: payload.reason,
+              targetStep: payload.targetStep || 'upload-images',
+              sentBackBy: aoDisplayName,
+            });
+            setSendBackOpen(false);
+            onSentBackToRo?.(state.applicationId);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Unable to move case back to RO.');
+          } finally {
+            setSendingBack(false);
+          }
+        }}
+      />
     </div>
   );
 };

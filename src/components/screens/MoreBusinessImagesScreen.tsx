@@ -282,6 +282,8 @@ export const MoreBusinessImagesScreen: React.FC<MoreBusinessImagesScreenProps> =
         open={activeSlot !== null}
         title={activeSlot?.title || 'Capture Photo'}
         facingMode={activeSlot?.facingMode || 'environment'}
+        requireLocation={true}
+        allowManualLocation={true}
         onClose={() => setActiveSlot(null)}
         onCapture={handleCaptureUpload}
       />

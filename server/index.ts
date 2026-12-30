@@ -5,17 +5,49 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { db, logAudit, UPLOAD_ROOT } from './db.js';
+import { getDbEngine, initMssql, checkMssqlHealth } from './mssqlDb.js';
+import { isUatMode, UatApiError } from './services/uatClient.js';
 import {
+  aoDecisionUat,
+  buildFaceRdPidOptions,
   evaluateBreRules,
+  evaluateBreUat,
   initiateProteanEsignGateway,
   isValidAadhaarOrVid,
   isValidIfsc,
   isValidPan,
   lookupIfscDetails,
+  openSavingsAccountUat,
+  pennyDropUat,
+  processLoanUat,
+  sendOtpUat,
+  verifyFaceRdPidData,
+  verifyFaceRdUat,
+  verifyOtpUat,
   verifyPanSandbox,
+  verifyPanUat,
   verifyProteanEsignGateway,
   verifyUdyamSandbox,
+  verifyUdyamUat,
 } from './services/providers.js';
+
+function getUatTokens(req: express.Request) {
+  const bearer = typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+  const sso =
+    typeof req.headers['x-authorization'] === 'string' ? req.headers['x-authorization'] : undefined;
+  return { bearerToken: bearer, ssoToken: sso };
+}
+
+function sendUatError(res: express.Response, err: unknown) {
+  if (err instanceof UatApiError) {
+    res.status(err.status >= 400 && err.status < 600 ? err.status : 502).json({
+      error: err.message,
+      uatPayload: err.payload,
+    });
+    return;
+  }
+  res.status(502).json({ error: err instanceof Error ? err.message : 'UAT request failed.' });
+}
 
 const PORT = Number(process.env.PORT || 4000);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -43,7 +75,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 15 * 1024 * 1024 },
+  limits: { fileSize: 30 * 1024 * 1024 },
 });
 
 function generateAppId(): string {
@@ -55,8 +87,24 @@ function generateOtpCode(): string {
   return String(Math.floor(100000 + Math.random() * 900000));
 }
 
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'ntbil-self-onboarding-api', time: new Date().toISOString() });
+app.get('/api/health', async (_req, res) => {
+  const dbEngine = getDbEngine();
+  const dbStatus =
+    dbEngine === 'mssql'
+      ? await checkMssqlHealth()
+      : { connected: true, database: 'sqlite' };
+
+  res.status(dbStatus.connected ? 200 : 503).json({
+    ok: dbStatus.connected,
+    service: 'ntbil-self-onboarding-api',
+    dbEngine,
+    dbConnected: dbStatus.connected,
+    dbName: dbStatus.database,
+    ...(dbStatus.error ? { dbError: dbStatus.error } : {}),
+    uatMode: isUatMode(),
+    authMode: String(process.env.UAT_AUTH_MODE || 'mock').trim().toLowerCase(),
+    time: new Date().toISOString(),
+  });
 });
 
 /* ---------------- Portal Auth Endpoint ---------------- */
@@ -161,7 +209,7 @@ app.post('/api/auth/login', (req, res) => {
 
 /* ---------------- OTP Endpoints ---------------- */
 
-app.post('/api/otp/send', (req, res) => {
+app.post('/api/otp/send', async (req, res) => {
   const { channel, target } = req.body as { channel?: string; target?: string };
   if (!channel || !target || !target.trim()) {
     res.status(400).json({ error: 'Channel and target are required.' });
@@ -182,6 +230,36 @@ app.post('/api/otp/send', (req, res) => {
     return;
   }
 
+  if (isUatMode()) {
+    try {
+      const tokens = getUatTokens(req);
+      const uatRes = await sendOtpUat({
+        channel: channel as 'mobile' | 'email' | 'aadhaar' | 'protean',
+        target: cleanTarget,
+        ...tokens,
+      });
+      const sessionId = String(
+        uatRes.sessionId || uatRes.txnId || uatRes.referenceId || crypto.randomUUID()
+      );
+      const expiresAt = Date.now() + 5 * 60 * 1000;
+      db.prepare(
+        'INSERT INTO otp_sessions (id, channel, target, code, expires_at, verified, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)'
+      ).run(sessionId, channel, cleanTarget, 'UAT', expiresAt, new Date().toISOString());
+
+      res.json({
+        sessionId,
+        channel,
+        target: cleanTarget,
+        expiresInSeconds: 300,
+        uatMode: true,
+      });
+      return;
+    } catch (err) {
+      sendUatError(res, err);
+      return;
+    }
+  }
+
   const sessionId = crypto.randomUUID();
   const code = generateOtpCode();
   const expiresAt = Date.now() + 5 * 60 * 1000;
@@ -200,7 +278,7 @@ app.post('/api/otp/send', (req, res) => {
   });
 });
 
-app.post('/api/otp/verify', (req, res) => {
+app.post('/api/otp/verify', async (req, res) => {
   const { sessionId, code } = req.body as { sessionId?: string; code?: string };
   if (!sessionId || !code) {
     res.status(400).json({ error: 'Session ID and OTP code are required.' });
@@ -208,8 +286,10 @@ app.post('/api/otp/verify', (req, res) => {
   }
 
   const row = db
-    .prepare('SELECT id, code, expires_at, verified FROM otp_sessions WHERE id = ?')
-    .get(sessionId) as { id: string; code: string; expires_at: number; verified: number } | undefined;
+    .prepare('SELECT id, channel, target, code, expires_at, verified FROM otp_sessions WHERE id = ?')
+    .get(sessionId) as
+    | { id: string; channel: string; target: string; code: string; expires_at: number; verified: number }
+    | undefined;
 
   if (!row) {
     res.status(404).json({ error: 'OTP session not found. Please request a new OTP.' });
@@ -219,6 +299,26 @@ app.post('/api/otp/verify', (req, res) => {
     res.status(400).json({ error: 'OTP has expired. Please resend.' });
     return;
   }
+
+  if (isUatMode() && row.code === 'UAT') {
+    try {
+      const tokens = getUatTokens(req);
+      await verifyOtpUat({
+        channel: row.channel,
+        target: row.target,
+        sessionId,
+        code: code.trim(),
+        ...tokens,
+      });
+      db.prepare('UPDATE otp_sessions SET verified = 1 WHERE id = ?').run(sessionId);
+      res.json({ verified: true, sessionId, uatMode: true });
+      return;
+    } catch (err) {
+      sendUatError(res, err);
+      return;
+    }
+  }
+
   if (row.code !== code.trim()) {
     res.status(400).json({ error: 'Incorrect OTP entered. Please try again.' });
     return;
@@ -230,12 +330,37 @@ app.post('/api/otp/verify', (req, res) => {
 
 /* ---------------- KYC & Udyam Verification ---------------- */
 
-app.post('/api/kyc/verify-pan', (req, res) => {
+app.post('/api/kyc/verify-pan', async (req, res) => {
   const { pan, role } = req.body as { pan?: string; role?: 'applicant' | 'coApplicant' };
   if (!pan) {
     res.status(400).json({ error: 'PAN number is required.' });
     return;
   }
+
+  if (isUatMode()) {
+    try {
+      const tokens = getUatTokens(req);
+      const uatRes = await verifyPanUat({
+        pan,
+        role: role === 'coApplicant' ? 'coApplicant' : 'applicant',
+        bearerToken: tokens.bearerToken,
+      });
+      res.json({
+        valid: true,
+        pan: pan.toUpperCase(),
+        applicantName: String(uatRes.name || uatRes.applicantName || uatRes.fullName || ''),
+        permanentAddress: String(uatRes.permanentAddress || uatRes.address || ''),
+        dob: String(uatRes.dob || ''),
+        gender: (uatRes.gender as 'Male' | 'Female' | 'Other') || 'Male',
+        uatPayload: uatRes,
+      });
+      return;
+    } catch (err) {
+      sendUatError(res, err);
+      return;
+    }
+  }
+
   const result = verifyPanSandbox(pan, role === 'coApplicant' ? 'coApplicant' : 'applicant');
   if (!result.valid) {
     res.status(400).json({ error: result.error });
@@ -244,12 +369,90 @@ app.post('/api/kyc/verify-pan', (req, res) => {
   res.json(result);
 });
 
-app.post('/api/udyam/verify', (req, res) => {
+app.post('/api/kyc/face-rd/options', (req, res) => {
+  const { aadhaarOrVid, role } = req.body as {
+    aadhaarOrVid?: string;
+    role?: 'applicant' | 'coApplicant';
+  };
+  const clean = (aadhaarOrVid || '').replace(/\s+/g, '');
+  if (!isValidAadhaarOrVid(clean)) {
+    res.status(400).json({ error: 'Invalid Aadhaar (12-digit Verhoeff) or 16-digit VID.' });
+    return;
+  }
+
+  const txnId = `FRD-${role === 'coApplicant' ? 'CO' : 'AP'}-${Date.now().toString().slice(-8)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const options = buildFaceRdPidOptions({ txnId });
+  res.json(options);
+});
+
+app.post('/api/kyc/face-rd/verify', async (req, res) => {
+  const { aadhaarOrVid, txnId, pidDataXml, sandbox } = req.body as {
+    aadhaarOrVid?: string;
+    txnId?: string;
+    pidDataXml?: string;
+    sandbox?: boolean;
+  };
+  if (!aadhaarOrVid || !txnId) {
+    res.status(400).json({ error: 'Aadhaar/VID and txnId are required for Face RD verification.' });
+    return;
+  }
+  if (sandbox && IS_PROD) {
+    res.status(400).json({ error: 'Sandbox Face RD verification is disabled in production.' });
+    return;
+  }
+
+  const result = verifyFaceRdPidData({ aadhaarOrVid, txnId, pidDataXml, sandbox });
+  if (!result.verified) {
+    res.status(400).json({ error: result.error || 'Face RD verification failed.', ...result });
+    return;
+  }
+
+  if (isUatMode() && pidDataXml) {
+    try {
+      const tokens = getUatTokens(req);
+      await verifyFaceRdUat({
+        aadhaarOrVid,
+        txnId,
+        pidDataXml,
+        ...tokens,
+      });
+    } catch (err) {
+      sendUatError(res, err);
+      return;
+    }
+  }
+
+  res.json(result);
+});
+
+app.post('/api/udyam/verify', async (req, res) => {
   const { udyamNumber } = req.body as { udyamNumber?: string };
   if (!udyamNumber) {
     res.status(400).json({ error: 'Udyam registration number is required.' });
     return;
   }
+
+  if (isUatMode()) {
+    try {
+      const tokens = getUatTokens(req);
+      const uatRes = await verifyUdyamUat({
+        udyamNumber,
+        bearerToken: tokens.bearerToken,
+      });
+      res.json({
+        valid: true,
+        udyamNumber,
+        enterpriseName: String(uatRes.enterpriseName || uatRes.nameOfEnterprise || ''),
+        entityType: String(uatRes.entityType || uatRes.organisationType || 'Proprietorship'),
+        uatPayload: uatRes,
+      });
+      return;
+    } catch (err) {
+      sendUatError(res, err);
+      return;
+    }
+  }
+
   const result = verifyUdyamSandbox(udyamNumber);
   if (!result.valid) {
     res.status(400).json({ error: result.error });
@@ -381,7 +584,14 @@ app.get('/api/applications', (req, res) => {
     roleFilter === 'AO'
       ? parsedItems.filter((item) => item.status === 'PENDING_AOCPV' && !item.aocpvCompleted)
       : roleFilter === 'BM'
-        ? parsedItems.filter((item) => item.status === 'PENDING_BM')
+        ? parsedItems.filter(
+            (item) =>
+              item.status === 'PENDING_BM' ||
+              (item.status === 'PRE_APPROVED' && item.submittedPastAocpv) ||
+              item.status === 'UNDER_CREDIT_REVIEW' ||
+              item.status === 'DISBURSED' ||
+              item.status === 'REJECTED'
+          )
         : roleFilter === 'RO'
           ? parsedItems.filter((item) => !item.submittedPastAocpv)
           : parsedItems;
@@ -389,6 +599,7 @@ app.get('/api/applications', (req, res) => {
   const countsByStatus: Record<string, number> = {
     ALL: scopedItems.length,
     DRAFT: 0,
+    IN_PROGRESS: 0,
     PRE_APPROVED: 0,
     PENDING_AOCPV: 0,
     PENDING_BM: 0,
@@ -491,7 +702,7 @@ app.get('/api/dashboard/summary', (req, res) => {
       data = {};
     }
     const amt = Number(data.loanAmount || data.approvedLimit || 0);
-    if (r.status === 'DRAFT') draft += 1;
+    if (r.status === 'DRAFT' || r.status === 'IN_PROGRESS') draft += 1;
     else if (r.status === 'PRE_APPROVED' || r.status === 'PENDING_AOCPV' || r.status === 'PENDING_BM')
       preApproved += 1;
     else if (r.status === 'UNDER_CREDIT_REVIEW') {
@@ -828,7 +1039,7 @@ app.get('/api/bank/ifsc/:code', async (req, res) => {
   res.json(details);
 });
 
-app.post('/api/bank/penny-drop', (req, res) => {
+app.post('/api/bank/penny-drop', async (req, res) => {
   const { applicationId, bankName, ifscCode, accountNumber } = req.body as {
     applicationId?: string;
     bankName?: string;
@@ -845,6 +1056,32 @@ app.post('/api/bank/penny-drop', (req, res) => {
     return;
   }
 
+  if (isUatMode()) {
+    try {
+      const tokens = getUatTokens(req);
+      const uatRes = await pennyDropUat({
+        accountNumber,
+        ifsc: ifscCode.toUpperCase(),
+        bearerToken: tokens.bearerToken,
+      });
+      const ref = String(uatRes.pennyDropRef || uatRes.referenceId || `PD${Date.now().toString().slice(-10)}`);
+      if (applicationId) {
+        logAudit(applicationId, 'PENNY_DROP_VERIFIED', { bankName, ifscCode, ref, uat: true });
+      }
+      res.json({
+        verified: true,
+        pennyDropRef: ref,
+        accountHolderName: String(uatRes.accountHolderName || uatRes.beneficiaryName || 'Verified Account'),
+        status: String(uatRes.status || 'Penny Dropped'),
+        uatPayload: uatRes,
+      });
+      return;
+    } catch (err) {
+      sendUatError(res, err);
+      return;
+    }
+  }
+
   const ref = `PD${Date.now().toString().slice(-10)}`;
   if (applicationId) {
     logAudit(applicationId, 'PENNY_DROP_VERIFIED', { bankName, ifscCode, ref });
@@ -858,7 +1095,7 @@ app.post('/api/bank/penny-drop', (req, res) => {
   });
 });
 
-app.post('/api/bank/open-savings-account', (req, res) => {
+app.post('/api/bank/open-savings-account', async (req, res) => {
   const {
     applicationId,
     productCode,
@@ -938,6 +1175,47 @@ app.post('/api/bank/open-savings-account', (req, res) => {
   const resolvedProductName =
     productName?.trim() ||
     (productCode === '1015' ? 'Savings Sunrise Account' : 'Special SB for Retail Asset');
+
+  if (isUatMode()) {
+    try {
+      const tokens = getUatTokens(req);
+      const uatRes = await openSavingsAccountUat({
+        payload: req.body as Record<string, unknown>,
+        bearerToken: tokens.bearerToken,
+      });
+      const accountNumber = String(uatRes.accountNumber || uatRes.acctNo || '');
+      const accountRequestRef = String(uatRes.accountRequestRef || uatRes.referenceId || `SAV${Date.now().toString().slice(-10)}`);
+      const pennyDropRef = String(uatRes.pennyDropRef || `PD${Date.now().toString().slice(-10)}`);
+      if (applicationId) {
+        logAudit(applicationId, 'SAVINGS_ACCOUNT_OPENED', {
+          productCode,
+          productName: resolvedProductName,
+          accountRequestRef,
+          cifId: uatRes.cifId || uatRes.cifNumber || null,
+          uat: true,
+        });
+      }
+      res.status(201).json({
+        created: true,
+        message: String(uatRes.message || 'Savings account & CIF created via UAT.'),
+        accountRequestRef,
+        pennyDropRef,
+        bankName: 'SURYODAY SMALL FINANCE BANK LTD',
+        ifscCode: String(uatRes.ifscCode || 'SURY0000011'),
+        branchName: String(uatRes.branchName || 'Suryoday Digital Retail Branch'),
+        accountType: resolvedProductName,
+        accountNumber,
+        productCode,
+        productName: resolvedProductName,
+        uatPayload: uatRes,
+      });
+      return;
+    } catch (err) {
+      sendUatError(res, err);
+      return;
+    }
+  }
+
   const suffix = String(Math.floor(1000000000 + Math.random() * 8999999999));
   const accountNumber = `${productCode}${suffix}`;
   const accountRequestRef = `SAV${Date.now().toString().slice(-10)}`;
@@ -1433,10 +1711,10 @@ app.post('/api/ao/applications/:id/submit-aocpv', (req, res) => {
   const homeDoc = docs.find((d) => d.slot === 'aocpv_home_image');
   const otherDoc = docs.find((d) => d.slot === 'aocpv_other_image');
 
-  if (!selfieDoc || !homeDoc || !otherDoc) {
+  if (!selfieDoc || !homeDoc) {
     res.status(400).json({
       error:
-        'Customer Selfie, Home Image (with Lat/Long), and Other Premises Image must all be captured before submitting AOCPV.',
+        'Customer Selfie and Home Image (with Lat/Long) must be captured before submitting AOCPV.',
     });
     return;
   }
@@ -1655,6 +1933,243 @@ app.post('/api/bm/applications/:id/decision', (req, res) => {
   });
 });
 
+const AO_SEND_BACK_RO_STEPS = new Set([
+  'contact-verification',
+  'applicant-kyc',
+  'applicant-address',
+  'co-applicant-kyc',
+  'co-applicant-address',
+  'bre-check',
+  'upload-images',
+  'select-loan-amount',
+  'review-loan-summary',
+]);
+
+app.post('/api/ao/applications/:id/send-back-to-ro', (req, res) => {
+  const existing = db.prepare('SELECT * FROM applications WHERE id = ?').get(req.params.id) as
+    | { id: string; status: string; current_step: string; data_json: string }
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Application not found.' });
+    return;
+  }
+
+  const { reason, targetStep, sentBackBy } = req.body as {
+    reason?: string;
+    targetStep?: string;
+    sentBackBy?: string;
+  };
+  const cleanReason = (reason || '').trim();
+  if (!cleanReason) {
+    res.status(400).json({ error: 'Reason is required when moving the case back to RO.' });
+    return;
+  }
+
+  const nextStep =
+    targetStep && AO_SEND_BACK_RO_STEPS.has(targetStep) ? targetStep : 'upload-images';
+  const cleanSender = (sentBackBy || 'AO Field Officer').trim();
+  const now = new Date().toISOString();
+  const parsedData = JSON.parse(existing.data_json || '{}') as Record<string, any>;
+
+  if (parsedData.aocpv) {
+    delete parsedData.aocpv.completedAt;
+  }
+  delete parsedData.bmDecision;
+
+  parsedData.status = 'IN_PROGRESS';
+  parsedData.stageNotice = {
+    targetStep: nextStep,
+    reason: cleanReason,
+    fromStatus: existing.status,
+    sentBackBy: cleanSender,
+    sentBackAt: now,
+  };
+
+  db.prepare(
+    'UPDATE applications SET status = ?, current_step = ?, data_json = ?, updated_at = ? WHERE id = ?'
+  ).run('IN_PROGRESS', nextStep, JSON.stringify(parsedData), now, req.params.id);
+
+  logAudit(req.params.id, 'AO_SENT_BACK_TO_RO', {
+    fromStatus: existing.status,
+    fromStep: existing.current_step,
+    targetStep: nextStep,
+    reason: cleanReason,
+    sentBackBy: cleanSender,
+  });
+
+  res.json({
+    id: req.params.id,
+    status: 'IN_PROGRESS',
+    currentStep: nextStep,
+    data: parsedData,
+    updatedAt: now,
+  });
+});
+
+app.post('/api/bm/applications/:id/send-back-to-ao', (req, res) => {
+  const existing = db.prepare('SELECT * FROM applications WHERE id = ?').get(req.params.id) as
+    | { id: string; status: string; current_step: string; data_json: string }
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Application not found.' });
+    return;
+  }
+
+  const { reason, targetStep, sentBackBy } = req.body as {
+    reason?: string;
+    targetStep?: 'aocpv-verification' | 'post-aocpv-loan-summary';
+    sentBackBy?: string;
+  };
+  const cleanReason = (reason || '').trim();
+  if (!cleanReason) {
+    res.status(400).json({ error: 'Reason is required when moving the case back to AO.' });
+    return;
+  }
+
+  const nextStep =
+    targetStep === 'post-aocpv-loan-summary' ? 'post-aocpv-loan-summary' : 'aocpv-verification';
+  const cleanSender = (sentBackBy || 'Branch Manager').trim();
+  const now = new Date().toISOString();
+  const parsedData = JSON.parse(existing.data_json || '{}') as Record<string, any>;
+
+  if (parsedData.aocpv) {
+    delete parsedData.aocpv.completedAt;
+  }
+  delete parsedData.bmDecision;
+
+  parsedData.status = 'PENDING_AOCPV';
+  parsedData.stageNotice = {
+    targetStep: nextStep,
+    reason: cleanReason,
+    fromStatus: existing.status,
+    sentBackBy: cleanSender,
+    sentBackAt: now,
+  };
+
+  db.prepare(
+    'UPDATE applications SET status = ?, current_step = ?, data_json = ?, updated_at = ? WHERE id = ?'
+  ).run('PENDING_AOCPV', nextStep, JSON.stringify(parsedData), now, req.params.id);
+
+  logAudit(req.params.id, 'BM_SENT_BACK_TO_AO', {
+    fromStatus: existing.status,
+    fromStep: existing.current_step,
+    targetStep: nextStep,
+    reason: cleanReason,
+    sentBackBy: cleanSender,
+  });
+
+  res.json({
+    id: req.params.id,
+    status: 'PENDING_AOCPV',
+    currentStep: nextStep,
+    data: parsedData,
+    updatedAt: now,
+  });
+});
+
+app.post('/api/bm/applications/:id/video-pd', upload.single('file'), (req, res) => {
+  const existing = db.prepare('SELECT * FROM applications WHERE id = ?').get(req.params.id) as
+    | { id: string; status: string; current_step: string; data_json: string }
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Application not found.' });
+    return;
+  }
+  if (!req.file) {
+    res.status(400).json({ error: 'Recorded Video PD file is required.' });
+    return;
+  }
+
+  const body = req.body as {
+    conductedBy?: string;
+    remarks?: string;
+    durationSec?: string;
+    gpsLat?: string;
+    gpsLng?: string;
+    gpsAccuracy?: string;
+    identityConfirmed?: string;
+    termsExplained?: string;
+    businessConfirmed?: string;
+  };
+
+  const now = new Date().toISOString();
+  const fileUrl = `/uploads/${req.params.id}/${req.file.filename}`;
+  const gpsLat = body.gpsLat ? Number(body.gpsLat) : null;
+  const gpsLng = body.gpsLng ? Number(body.gpsLng) : null;
+  const gpsAccuracy = body.gpsAccuracy ? Number(body.gpsAccuracy) : null;
+
+  db.prepare(
+    'DELETE FROM documents WHERE application_id = ? AND slot = ?'
+  ).run(req.params.id, 'bm_video_pd');
+
+  const docId = crypto.randomUUID();
+  db.prepare(
+    `INSERT INTO documents (id, application_id, slot, file_name, mime_type, file_url, size_bytes, gps_lat, gps_lng, gps_accuracy, captured_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    docId,
+    req.params.id,
+    'bm_video_pd',
+    req.file.originalname,
+    req.file.mimetype,
+    fileUrl,
+    req.file.size,
+    Number.isFinite(gpsLat) ? gpsLat : null,
+    Number.isFinite(gpsLng) ? gpsLng : null,
+    Number.isFinite(gpsAccuracy) ? gpsAccuracy : null,
+    now
+  );
+
+  const parsedData = JSON.parse(existing.data_json || '{}') as Record<string, any>;
+  const videoPd = {
+    completed: true,
+    completedAt: now,
+    conductedBy: (body.conductedBy || 'Branch Manager').trim(),
+    remarks: (body.remarks || '').trim(),
+    gpsLat: Number.isFinite(gpsLat) ? gpsLat : null,
+    gpsLng: Number.isFinite(gpsLng) ? gpsLng : null,
+    videoUrl: fileUrl,
+    durationSec: body.durationSec ? Number(body.durationSec) : undefined,
+    checklist: {
+      identityConfirmed: body.identityConfirmed !== 'false',
+      termsExplained: body.termsExplained !== 'false',
+      businessConfirmed: body.businessConfirmed !== 'false',
+    },
+  };
+  parsedData.videoPd = videoPd;
+
+  db.prepare('UPDATE applications SET data_json = ?, updated_at = ? WHERE id = ?').run(
+    JSON.stringify(parsedData),
+    now,
+    req.params.id
+  );
+
+  logAudit(req.params.id, 'BM_VIDEO_PD_COMPLETED', {
+    conductedBy: videoPd.conductedBy,
+    durationSec: videoPd.durationSec,
+    gpsLat: videoPd.gpsLat,
+    gpsLng: videoPd.gpsLng,
+    videoUrl: fileUrl,
+  });
+
+  res.json({
+    id: req.params.id,
+    videoPd,
+    document: {
+      id: docId,
+      slot: 'bm_video_pd',
+      fileName: req.file.originalname,
+      mimeType: req.file.mimetype,
+      fileUrl,
+      sizeBytes: req.file.size,
+      gpsLat: videoPd.gpsLat,
+      gpsLng: videoPd.gpsLng,
+      gpsAccuracy: Number.isFinite(gpsAccuracy) ? gpsAccuracy : null,
+      capturedAt: now,
+    },
+  });
+});
+
 app.get('/api/underwriter/applications', (_req, res) => {
   const rows = db
     .prepare('SELECT * FROM applications ORDER BY updated_at DESC LIMIT 50')
@@ -1697,7 +2212,7 @@ app.get('/api/underwriter/applications', (_req, res) => {
   res.json({ applications: list });
 });
 
-app.post('/api/underwriter/applications/:id/approve', (req, res) => {
+app.post('/api/underwriter/applications/:id/approve', async (req, res) => {
   const existing = db.prepare('SELECT * FROM applications WHERE id = ?').get(req.params.id) as
     | { id: string; data_json: string }
     | undefined;
@@ -1706,16 +2221,34 @@ app.post('/api/underwriter/applications/:id/approve', (req, res) => {
     return;
   }
 
-  const utrRef = `N${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${Math.floor(10000 + Math.random() * 89999)}`;
   const now = new Date().toISOString();
   const parsedData = JSON.parse(existing.data_json || '{}') as Record<string, unknown>;
   delete parsedData.stageNotice;
+
+  let utrRef = `N${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${Math.floor(10000 + Math.random() * 89999)}`;
+  if (isUatMode()) {
+    try {
+      const tokens = getUatTokens(req);
+      const uatRes = await processLoanUat({
+        payload: {
+          applicationId: req.params.id,
+          ...parsedData,
+        },
+        bearerToken: tokens.bearerToken,
+      });
+      utrRef = String(uatRes.utrRef || uatRes.utrNumber || uatRes.disbursementRef || utrRef);
+      parsedData.uatDisbursement = uatRes;
+    } catch (err) {
+      sendUatError(res, err);
+      return;
+    }
+  }
 
   db.prepare(
     'UPDATE applications SET status = ?, current_step = ?, data_json = ?, utr_ref = ?, updated_at = ? WHERE id = ?'
   ).run('DISBURSED', 'loan-disbursed', JSON.stringify(parsedData), utrRef, now, req.params.id);
 
-  logAudit(req.params.id, 'UNDERWRITER_APPROVED_AND_DISBURSED', { utrRef });
+  logAudit(req.params.id, 'UNDERWRITER_APPROVED_AND_DISBURSED', { utrRef, uat: isUatMode() });
 
   res.json({
     id: req.params.id,
@@ -1886,7 +2419,7 @@ app.post('/api/kyc/check-eligibility', (req, res) => {
 });
 
 /* ---------------- BRE (Business Rule Engine) Endpoint ---------------- */
-app.post('/api/bre/evaluate', (req, res) => {
+app.post('/api/bre/evaluate', async (req, res) => {
   const {
     applicationId,
     applicantPan,
@@ -1914,16 +2447,51 @@ app.post('/api/bre/evaluate', (req, res) => {
     return;
   }
 
-  const breResult = evaluateBreRules({
-    applicantPan,
-    applicantAadhaar,
-    applicantDob: applicantDob || '',
-    applicantPincode: applicantPincode || '',
-    coApplicantPan,
-    coApplicantAadhaar,
-    coApplicantDob: coApplicantDob || '',
-    coApplicantPincode: coApplicantPincode || '',
-  });
+  let breResult;
+  if (isUatMode()) {
+    try {
+      const tokens = getUatTokens(req);
+      const uatRes = await evaluateBreUat({
+        stage: '1',
+        payload: req.body as Record<string, unknown>,
+        bearerToken: tokens.bearerToken,
+      });
+      const eligible = Boolean(uatRes.eligible ?? uatRes.approved ?? uatRes.decision === 'APPROVED');
+      const approvedLimit = Math.min(105000, Number(uatRes.approvedLimit || uatRes.eligibleAmount || 105000));
+      breResult = {
+        eligible,
+        decision: eligible ? ('APPROVED' as const) : ('DECLINED' as const),
+        bureauScore: Number(uatRes.bureauScore || uatRes.crifScore || 750),
+        approvedLimit: eligible ? approvedLimit : 0,
+        rules: Array.isArray(uatRes.rules)
+          ? uatRes.rules
+          : [
+              {
+                id: 'uat-bre',
+                label: 'Suryoday UAT BRE & CRIF',
+                passed: eligible,
+                detail: String(uatRes.message || (eligible ? 'Approved by UAT BRE' : 'Declined by UAT BRE')),
+              },
+            ],
+        evaluatedAt: new Date().toISOString(),
+        uatPayload: uatRes,
+      };
+    } catch (err) {
+      sendUatError(res, err);
+      return;
+    }
+  } else {
+    breResult = evaluateBreRules({
+      applicantPan,
+      applicantAadhaar,
+      applicantDob: applicantDob || '',
+      applicantPincode: applicantPincode || '',
+      coApplicantPan,
+      coApplicantAadhaar,
+      coApplicantDob: coApplicantDob || '',
+      coApplicantPincode: coApplicantPincode || '',
+    });
+  }
 
   if (applicationId) {
     const now = new Date().toISOString();
@@ -1940,5 +2508,15 @@ app.post('/api/bre/evaluate', (req, res) => {
 });
 
 app.listen(PORT, '127.0.0.1', () => {
-  console.log(`NTBIL Self-Onboarding API running at http://127.0.0.1:${PORT}`);
+  const dbEngine = getDbEngine();
+  console.log(`NTBIL Self-Onboarding API running at http://127.0.0.1:${PORT} (db=${dbEngine})`);
+  if (dbEngine === 'mssql') {
+    initMssql().then((result) => {
+      if (result.connected) {
+        console.log(`[mssql] Connected and verified schema on database "${result.database}"`);
+      } else {
+        console.error(`[mssql] Not connected to "${result.database}": ${result.error}`);
+      }
+    });
+  }
 });

@@ -1,15 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Clock, ExternalLink, FileSearch, Loader2 } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  FileSearch,
+  Loader2,
+  MapPin,
+  RefreshCw,
+  Video,
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { OnboardingState, ScreenId, UploadedDocMeta, UserRole, createEmptyOnboardingState } from '../../types/onboarding';
 import { api } from '../../api/client';
-import { formatINR } from '../../utils/loanCalculator';
+import { calculateEmi, formatINR } from '../../utils/loanCalculator';
 import { AppHeader } from '../common/AppHeader';
 import { StepProgressBar } from '../common/StepProgressBar';
+import { VideoPdModal } from '../common/VideoPdModal';
 
 interface ApplicationReviewScreenProps {
   state: OnboardingState;
   userRole?: UserRole | null;
+  bmDisplayName?: string;
   onChange: (updater: (prev: OnboardingState) => OnboardingState) => void;
   onBack: () => void;
   onDisbursed: () => void;
@@ -21,6 +33,7 @@ interface ApplicationReviewScreenProps {
 export const ApplicationReviewScreen: React.FC<ApplicationReviewScreenProps> = ({
   state,
   userRole,
+  bmDisplayName = 'Branch Manager',
   onChange,
   onBack,
   onDisbursed,
@@ -30,6 +43,7 @@ export const ApplicationReviewScreen: React.FC<ApplicationReviewScreenProps> = (
 }) => {
   const [disbursing, setDisbursing] = useState(false);
   const [disburseError, setDisburseError] = useState('');
+  const [videoPdOpen, setVideoPdOpen] = useState(false);
   const isBmRole = userRole === 'BM';
 
   const handleBmFinalDisburse = async () => {
@@ -106,11 +120,41 @@ export const ApplicationReviewScreen: React.FC<ApplicationReviewScreenProps> = (
 
   const esignDone = state.esign.signed;
   const isRejected = state.status === 'REJECTED';
+  const videoPd = state.videoPd;
+  const videoPdDone = Boolean(videoPd?.completed);
+  const emiAmount = calculateEmi(state.loanAmount, state.interestRate, state.tenureMonths);
+
+  const handleSaveVideoPd = async (payload: {
+    blob: Blob;
+    fileName: string;
+    durationSec: number;
+    remarks: string;
+    gps: { lat: number; lng: number; accuracy: number } | null;
+    checklist: {
+      identityConfirmed: boolean;
+      termsExplained: boolean;
+      businessConfirmed: boolean;
+    };
+  }) => {
+    if (!state.applicationId) return;
+    const res = await api.submitBmVideoPd(state.applicationId, {
+      ...payload,
+      conductedBy: bmDisplayName,
+    });
+    onChange((prev) => ({
+      ...prev,
+      videoPd: res.videoPd,
+      documents: {
+        ...prev.documents,
+        bm_video_pd: res.document,
+      },
+    }));
+  };
 
   const timeline = [
     {
       title: 'Documentation & KYC',
-      subtitle: 'GST & Aadhaar Verified',
+      subtitle: 'Aadhaar, PAN & Business Photos Verified',
       status: 'Completed',
       state: 'done' as const,
     },
@@ -121,16 +165,20 @@ export const ApplicationReviewScreen: React.FC<ApplicationReviewScreenProps> = (
       state: esignDone ? ('done' as const) : ('pending' as const),
     },
     {
-      title: 'Credit Underwriter Review',
-      subtitle: 'Desk assessing bank statements & photos',
-      status: isRejected ? 'Declined' : 'In Progress',
-      state: 'active' as const,
+      title: 'BM Video PD',
+      subtitle: 'Pre-disbursement live video confirmation by BM',
+      status: videoPdDone ? 'Completed' : esignDone ? 'Action Needed' : 'Pending',
+      state: videoPdDone
+        ? ('done' as const)
+        : esignDone
+          ? ('active' as const)
+          : ('pending' as const),
     },
     {
       title: 'Final Disbursal',
       subtitle: 'Direct NEFT / IMPS to verified account',
-      status: 'Pending',
-      state: 'pending' as const,
+      status: isRejected ? 'Declined' : videoPdDone ? 'Ready' : 'Pending',
+      state: videoPdDone && !isRejected ? ('active' as const) : ('pending' as const),
     },
   ];
 
@@ -205,6 +253,83 @@ export const ApplicationReviewScreen: React.FC<ApplicationReviewScreenProps> = (
             </div>
           </div>
         </div>
+
+        {/* BM Pre-Disbursement Video PD Card */}
+        {isBmRole && !isRejected && (
+          <div className="apk-card text-left space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-xl bg-[#EEF4FF] text-[#131B70] flex items-center justify-center shrink-0">
+                  <Video className="w-4 h-4" />
+                </span>
+                <div>
+                  <p className="apk-eyebrow">PRE-DISBURSEMENT VIDEO PD</p>
+                  <p className="text-xs font-extrabold text-[#0F172A]">
+                    BM Live Video Personal Discussion
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold ${
+                  videoPdDone
+                    ? 'bg-[#EAF7EC] border-[#B8F0CB] text-[#0D8A4E]'
+                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                }`}
+              >
+                {videoPdDone ? 'Completed' : 'Required'}
+              </span>
+            </div>
+
+            {videoPdDone && videoPd?.videoUrl ? (
+              <div className="space-y-2">
+                <div className="rounded-xl overflow-hidden bg-slate-900 border border-[#DEE7F6]">
+                  <video
+                    src={videoPd.videoUrl}
+                    controls
+                    playsInline
+                    className="w-full max-h-44 object-cover"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[#475467]">
+                  <div className="min-w-0">
+                    {videoPd.gpsLat != null && videoPd.gpsLng != null && (
+                      <p className="font-mono text-[#0D8A4E] inline-flex items-center gap-1 truncate">
+                        <MapPin className="w-3 h-3 shrink-0" />
+                        {videoPd.gpsLat}, {videoPd.gpsLng}
+                      </p>
+                    )}
+                    {videoPd.remarks && (
+                      <p className="truncate text-[#64759A]">Note: {videoPd.remarks}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setVideoPdOpen(true)}
+                    className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[#D9E2F1] bg-[#F7F9FC] text-[11px] font-bold text-[#131B70] inline-flex items-center gap-1 cursor-pointer min-h-0"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Re-record
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-amber-300 bg-[#FFFBEB] p-3 flex items-center justify-between gap-3">
+                <p className="text-[11.5px] text-amber-900 leading-snug">
+                  Record a short live Video PD with the customer before completing final disbursement.
+                </p>
+                <button
+                  type="button"
+                  disabled={!esignDone}
+                  onClick={() => setVideoPdOpen(true)}
+                  className="shrink-0 px-3 py-2 rounded-xl bg-[#131B70] hover:bg-[#0E1458] disabled:bg-slate-300 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer min-h-0"
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  Record Video PD
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* 4-Step Vertical Timeline */}
         <div className="apk-card text-left">
@@ -286,7 +411,7 @@ export const ApplicationReviewScreen: React.FC<ApplicationReviewScreenProps> = (
           <>
             <button
               type="button"
-              disabled={disbursing || isRejected || !esignDone}
+              disabled={disbursing || isRejected || !esignDone || !videoPdDone}
               onClick={handleBmFinalDisburse}
               className="apk-btn-primary"
             >
@@ -295,7 +420,11 @@ export const ApplicationReviewScreen: React.FC<ApplicationReviewScreenProps> = (
               ) : (
                 <CheckCircle2 className="w-4 h-4" />
               )}
-              {disbursing ? 'Processing Final Disbursement...' : 'Complete Final Disbursement'}
+              {disbursing
+                ? 'Processing Final Disbursement...'
+                : !videoPdDone
+                  ? 'Complete Video PD Above to Disburse'
+                  : 'Complete Final Disbursement'}
             </button>
             <button
               type="button"
@@ -326,6 +455,16 @@ export const ApplicationReviewScreen: React.FC<ApplicationReviewScreenProps> = (
           </>
         )}
       </div>
+
+      <VideoPdModal
+        open={videoPdOpen}
+        applicantName={state.applicantName}
+        loanAmount={state.loanAmount}
+        tenureMonths={state.tenureMonths}
+        emiAmount={emiAmount}
+        onClose={() => setVideoPdOpen(false)}
+        onSubmit={handleSaveVideoPd}
+      />
     </div>
   );
 };

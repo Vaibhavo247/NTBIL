@@ -149,11 +149,7 @@ export const PersonalInfoScreen: React.FC<PersonalInfoScreenProps> = ({
               )}
             </div>
 
-            <div
-              className={`rounded-xl border border-[#D9E2F1] p-3 transition-colors ${
-                state.personalInfo.fatherName.trim() ? 'bg-[#F7F9FC]' : 'bg-slate-100 opacity-75'
-              }`}
-            >
+            <div className="rounded-xl bg-[#F7F9FC] border border-[#D9E2F1] p-3">
               <label
                 htmlFor="mother-name"
                 className="block text-[10px] font-bold tracking-wider uppercase text-[#64759A] mb-1"
@@ -165,9 +161,8 @@ export const PersonalInfoScreen: React.FC<PersonalInfoScreenProps> = ({
                 type="text"
                 placeholder="Enter mother's full name"
                 value={state.personalInfo.motherName}
-                disabled={!state.personalInfo.fatherName.trim()}
                 onChange={(e) => updateInfo({ motherName: e.target.value })}
-                className="w-full bg-transparent text-sm font-semibold text-[#0F172A] placeholder:text-slate-400 border-0 p-0 focus:outline-none min-h-0 disabled:text-slate-400 disabled:cursor-not-allowed"
+                className="w-full bg-transparent text-sm font-semibold text-[#0F172A] placeholder:text-slate-400 border-0 p-0 focus:outline-none min-h-0"
               />
             </div>
           </div>
@@ -187,7 +182,6 @@ export const PersonalInfoScreen: React.FC<PersonalInfoScreenProps> = ({
               <select
                 id="occupation-type"
                 value={state.personalInfo.occupationType}
-                disabled={!state.personalInfo.motherName.trim()}
                 onChange={(e) => updateInfo({ occupationType: e.target.value })}
                 className="apk-field pl-10 pr-9 font-semibold appearance-none"
               >
@@ -211,19 +205,16 @@ export const PersonalInfoScreen: React.FC<PersonalInfoScreenProps> = ({
                   key: 'maritalStatus',
                   label: 'Marital Status',
                   options: ['Single', 'Married', 'Divorced', 'Widowed'],
-                  prevFilled: Boolean(state.personalInfo.occupationType),
                 },
                 {
                   key: 'annualIncome',
                   label: 'Annual Income',
                   options: ['₹3L - ₹6L', '₹6L - ₹12L', '₹12L - ₹25L', 'Above ₹25L'],
-                  prevFilled: Boolean(state.personalInfo.maritalStatus),
                 },
                 {
                   key: 'employeeStatus',
                   label: 'Employee Status',
                   options: ['Proprietor / Owner', 'Partner', 'Director', 'Self-Employed'],
-                  prevFilled: Boolean(state.personalInfo.annualIncome),
                 },
                 {
                   key: 'purposeOfLoan',
@@ -234,7 +225,6 @@ export const PersonalInfoScreen: React.FC<PersonalInfoScreenProps> = ({
                     'Business Expansion',
                     'Machinery & Equipment',
                   ],
-                  prevFilled: Boolean(state.personalInfo.employeeStatus),
                 },
               ] as const
             ).map((item) => (
@@ -245,7 +235,6 @@ export const PersonalInfoScreen: React.FC<PersonalInfoScreenProps> = ({
                 <select
                   id={`info-${item.key}`}
                   value={state.personalInfo[item.key]}
-                  disabled={!item.prevFilled}
                   onChange={(e) => updateInfo({ [item.key]: e.target.value })}
                   className="apk-field pl-3.5 pr-9 appearance-none"
                 >
@@ -274,7 +263,6 @@ export const PersonalInfoScreen: React.FC<PersonalInfoScreenProps> = ({
         <div className="apk-cta-dock">
           <button
             type="submit"
-            disabled={!state.personalInfo.purposeOfLoan}
             className="apk-btn-primary"
           >
             Submit

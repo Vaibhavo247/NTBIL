@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { ArrowRight, Check, CheckCircle2, ChevronDown } from 'lucide-react';
-import { OnboardingState, OtpFieldState } from '../../types/onboarding';
+import { ArrowRight, Check, CheckCircle2, ChevronDown, ScanFace } from 'lucide-react';
+import { FaceAuthState, OnboardingState, OtpFieldState } from '../../types/onboarding';
 import { api } from '../../api/client';
+import { captureWithFaceRd, hasNativeFaceRdBridge } from '../../utils/faceRd';
 import {
   isValidAadhaarOrVid,
   isValidEmail,
@@ -12,6 +13,7 @@ import {
 import { AppHeader } from '../common/AppHeader';
 import { StepProgressBar } from '../common/StepProgressBar';
 import { OtpVerificationBox } from '../common/OtpVerificationBox';
+import { CameraCaptureModal } from '../common/CameraCaptureModal';
 
 interface PersonKycScreenProps {
   role: 'applicant' | 'coApplicant';
@@ -35,6 +37,11 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
 
   const aadhaarConsent = isCoApp ? state.coApplicant.aadhaarConsent : state.aadhaarConsent;
   const aadhaar = isCoApp ? state.coApplicant.aadhaar : state.aadhaar;
+  const aadhaarAuthMethod =
+    (isCoApp ? state.coApplicant.aadhaarAuthMethod : state.aadhaarAuthMethod) || 'face';
+  const faceAuth: FaceAuthState =
+    (isCoApp ? state.coApplicant.faceAuth : state.faceAuth) || { verified: false, txnId: '' };
+  const isAadhaarVerified = aadhaar.verified || faceAuth.verified;
   const panNumber = isCoApp ? state.coApplicant.panNumber : state.panNumber;
   const panVerified = isCoApp ? state.coApplicant.panVerified : state.panVerified;
   const fullName = isCoApp ? state.coApplicant.name : state.applicantName;
@@ -59,6 +66,8 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
   const [aadhaarFocused, setAadhaarFocused] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
+  const [faceLoading, setFaceLoading] = useState(false);
+  const [faceCameraOpen, setFaceCameraOpen] = useState(false);
   const [panLoading, setPanLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState('');
@@ -84,6 +93,122 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
         ? { ...prev, coApplicant: { ...prev.coApplicant, aadhaar: { ...prev.coApplicant.aadhaar, ...patch } } }
         : { ...prev, aadhaar: { ...prev.aadhaar, ...patch } }
     );
+  };
+
+  const updateAadhaarAuthMethod = (method: 'otp' | 'face') => {
+    clearError('aadhaar');
+    clearError('aadhaarOtp');
+    clearError('faceAuth');
+    onChange((prev) =>
+      isCoApp
+        ? { ...prev, coApplicant: { ...prev.coApplicant, aadhaarAuthMethod: method } }
+        : { ...prev, aadhaarAuthMethod: method }
+    );
+  };
+
+  const updateFaceAuth = (patch: Partial<FaceAuthState>) => {
+    onChange((prev) =>
+      isCoApp
+        ? {
+            ...prev,
+            coApplicant: {
+              ...prev.coApplicant,
+              faceAuth: { ...(prev.coApplicant.faceAuth || { verified: false, txnId: '' }), ...patch },
+            },
+          }
+        : {
+            ...prev,
+            faceAuth: { ...(prev.faceAuth || { verified: false, txnId: '' }), ...patch },
+          }
+    );
+  };
+
+  const handleFaceRdAuth = async () => {
+    if (!aadhaarConsent) {
+      setFieldErrors((p) => ({ ...p, aadhaarConsent: 'Please provide Aadhaar consent first.' }));
+      return;
+    }
+    const clean = aadhaar.value.replace(/\s+/g, '').trim();
+    if (!isValidAadhaarOrVid(clean)) {
+      setFieldErrors((p) => ({
+        ...p,
+        aadhaar: 'Enter a valid 12-digit Aadhaar (starting 2-9) or 16-digit VID.',
+      }));
+      return;
+    }
+    if (isCoApp && clean === state.aadhaar.value.replace(/\s+/g, '').trim()) {
+      setFieldErrors((p) => ({
+        ...p,
+        aadhaar: 'Co-Applicant Aadhaar cannot be identical to Applicant Aadhaar.',
+      }));
+      return;
+    }
+
+    clearError('aadhaar');
+    clearError('faceAuth');
+
+    if (!hasNativeFaceRdBridge()) {
+      setFaceCameraOpen(true);
+      return;
+    }
+
+    setFaceLoading(true);
+    try {
+      const options = await api.getFaceRdOptions(clean, role);
+      const capture = await captureWithFaceRd({
+        pidOptionsXml: options.pidOptionsXml,
+        packageName: options.packageName,
+        intentAction: options.intentAction,
+      });
+      const verified = await api.verifyFaceRd({
+        aadhaarOrVid: clean,
+        txnId: options.txnId,
+        pidDataXml: capture.pidDataXml,
+        sandbox: capture.mode === 'sandbox',
+        role,
+      });
+      updateFaceAuth({
+        verified: true,
+        txnId: verified.txnId,
+        mode: verified.mode,
+        verifiedAt: verified.verifiedAt,
+      });
+    } catch (err) {
+      setFieldErrors((p) => ({
+        ...p,
+        faceAuth: err instanceof Error ? err.message : 'Face RD authentication failed.',
+      }));
+    } finally {
+      setFaceLoading(false);
+    }
+  };
+
+  const handleBrowserFaceCapture = async (_blob: Blob) => {
+    const clean = aadhaar.value.replace(/\s+/g, '').trim();
+    setFaceLoading(true);
+    try {
+      const options = await api.getFaceRdOptions(clean, role);
+      const verified = await api.verifyFaceRd({
+        aadhaarOrVid: clean,
+        txnId: options.txnId,
+        sandbox: true,
+        role,
+      });
+      updateFaceAuth({
+        verified: true,
+        txnId: verified.txnId,
+        mode: verified.mode,
+        verifiedAt: verified.verifiedAt,
+      });
+      setFaceCameraOpen(false);
+    } catch (err) {
+      setFieldErrors((p) => ({
+        ...p,
+        faceAuth: err instanceof Error ? err.message : 'Face RD verification failed.',
+      }));
+    } finally {
+      setFaceLoading(false);
+    }
   };
 
   const handleSendAadhaarOtp = async () => {
@@ -230,7 +355,9 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
       }
     }
     if (!aadhaarConsent) errors.aadhaarConsent = 'Aadhaar consent is required.';
-    if (!aadhaar.verified) errors.aadhaar = 'Verify Aadhaar/VID via OTP.';
+    if (!isAadhaarVerified) {
+      errors.aadhaar = 'Verify Aadhaar/VID via OTP or Face Authentication.';
+    }
     if (!panVerified) errors.panNumber = 'Verify PAN number via Fetch KYC.';
 
     if (Object.keys(errors).length > 0) {
@@ -247,7 +374,7 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
       <AppHeader
         title={title}
         onBack={onBack}
-        helpText={`Verify ${isCoApp ? 'Co-Applicant' : 'Applicant'} Aadhaar via OTP and PAN to auto-fetch verified KYC details.`}
+        helpText={`Verify ${isCoApp ? 'Co-Applicant' : 'Applicant'} Aadhaar via OTP or Face RD and PAN to auto-fetch verified KYC details.`}
       />
       <StepProgressBar currentStep={1} />
 
@@ -415,62 +542,143 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
               )}
             </div>
 
-            {/* Aadhaar Number/VID + OTP */}
+            {/* Aadhaar Number/VID + OTP / Face RD */}
             <div>
-              <label
-                htmlFor={`${role}-aadhaar`}
-                className="block text-[13px] font-semibold text-[#0F172A] mb-1.5"
-              >
-                Aadhar Number/VID <span className="text-red-500">*</span>
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor={`${role}-aadhaar`}
+                  className="block text-[13px] font-semibold text-[#0F172A]"
+                >
+                  Aadhar Number/VID <span className="text-red-500">*</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  {isAadhaarVerified && (
+                    <span className="text-[11px] font-bold text-[#0D8A4E] inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Verified
+                    </span>
+                  )}
+                  {(aadhaar.otpSent || isAadhaarVerified) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        aadhaarSessionRef.current = '';
+                        clearError('aadhaar');
+                        clearError('aadhaarOtp');
+                        clearError('faceAuth');
+                        updateAadhaar({ otpSent: false, sessionId: '', otp: '', verified: false });
+                        updateFaceAuth({ verified: false, txnId: '', verifiedAt: undefined });
+                      }}
+                      className="text-[11px] font-bold text-[#1D6CF2] hover:underline cursor-pointer min-h-0"
+                    >
+                      Edit
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Verification Method Selector: Face RD (default) or Aadhaar OTP */}
+              <div className="grid grid-cols-2 gap-2 mb-2.5">
+                <button
+                  type="button"
+                  disabled={!aadhaarConsent || isAadhaarVerified || aadhaar.otpSent}
+                  onClick={() => updateAadhaarAuthMethod('face')}
+                  className={`h-9 px-3 rounded-xl text-xs font-bold border transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                    aadhaarAuthMethod === 'face'
+                      ? 'bg-[#EEF5FF] border-[#1D6CF2] text-[#1D6CF2]'
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <ScanFace className="w-3.5 h-3.5" />
+                  Face Auth (Face RD)
+                  {faceAuth.verified && <Check className="w-3.5 h-3.5 text-[#0D8A4E]" />}
+                </button>
+                <button
+                  type="button"
+                  disabled={!aadhaarConsent || isAadhaarVerified || aadhaar.otpSent}
+                  onClick={() => updateAadhaarAuthMethod('otp')}
+                  className={`h-9 px-3 rounded-xl text-xs font-bold border transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                    aadhaarAuthMethod === 'otp'
+                      ? 'bg-[#EEF5FF] border-[#1D6CF2] text-[#1D6CF2]'
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  Aadhaar OTP
+                  {aadhaar.verified && <Check className="w-3.5 h-3.5 text-[#0D8A4E]" />}
+                </button>
+              </div>
+
               <div className="flex items-center gap-2">
                 <input
                   id={`${role}-aadhaar`}
-                  type={aadhaarFocused && !aadhaar.otpSent && !aadhaar.verified ? 'password' : 'text'}
+                  type={
+                    aadhaarFocused && !aadhaar.otpSent && !isAadhaarVerified ? 'password' : 'text'
+                  }
                   inputMode="numeric"
-                  maxLength={aadhaarFocused && !aadhaar.otpSent && !aadhaar.verified ? 16 : 19}
+                  maxLength={
+                    aadhaarFocused && !aadhaar.otpSent && !isAadhaarVerified ? 16 : 19
+                  }
                   disabled={!aadhaarConsent}
-                  readOnly={aadhaar.otpSent || aadhaar.verified}
+                  readOnly={aadhaar.otpSent || isAadhaarVerified}
                   placeholder={
                     aadhaarConsent ? '12-digit Aadhaar or 16-digit VID' : 'Accept consent above first'
                   }
                   aria-invalid={!!fieldErrors.aadhaar}
                   value={
-                    aadhaarFocused && !aadhaar.otpSent && !aadhaar.verified
+                    aadhaarFocused && !aadhaar.otpSent && !isAadhaarVerified
                       ? aadhaar.value
                       : maskAadhaarDisplay(aadhaar.value)
                   }
                   onFocus={() => {
-                    if (!aadhaar.otpSent && !aadhaar.verified) {
+                    if (!aadhaar.otpSent && !isAadhaarVerified) {
                       setAadhaarFocused(true);
                     }
                   }}
                   onBlur={() => setAadhaarFocused(false)}
                   onChange={(e) => {
-                    if (aadhaar.otpSent || aadhaar.verified) return;
+                    if (aadhaar.otpSent || isAadhaarVerified) return;
                     if (!aadhaarFocused && e.target.value.includes('•')) return;
                     clearError('aadhaar');
+                    clearError('faceAuth');
                     updateAadhaar({
                       value: e.target.value.replace(/\D/g, '').slice(0, 16),
                       otpSent: false,
                       verified: false,
                     });
+                    updateFaceAuth({ verified: false, txnId: '' });
                   }}
                   className="apk-field flex-1 min-w-0 tabular-nums"
                 />
-                {aadhaar.otpSent ? (
+                {aadhaarAuthMethod === 'otp' ? (
+                  aadhaar.otpSent ? (
+                    <span className="h-12 px-3 rounded-xl border border-[#B8F0CB] bg-[#EAF7EC] text-[#0D8A4E] text-xs font-bold inline-flex items-center gap-1 shrink-0">
+                      <Check className="w-3.5 h-3.5" />
+                      OTP Sent
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!aadhaarConsent || sendingOtp}
+                      onClick={handleSendAadhaarOtp}
+                      className="h-12 px-4 rounded-xl bg-[#1D6CF2] text-white text-xs font-bold hover:bg-[#1558D6] disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors shrink-0 cursor-pointer"
+                    >
+                      {sendingOtp ? 'Sending...' : 'Verify'}
+                    </button>
+                  )
+                ) : faceAuth.verified ? (
                   <span className="h-12 px-3 rounded-xl border border-[#B8F0CB] bg-[#EAF7EC] text-[#0D8A4E] text-xs font-bold inline-flex items-center gap-1 shrink-0">
                     <Check className="w-3.5 h-3.5" />
-                    OTP Sent
+                    Face Verified
                   </span>
                 ) : (
                   <button
                     type="button"
-                    disabled={!aadhaarConsent || sendingOtp}
-                    onClick={handleSendAadhaarOtp}
-                    className="h-12 px-4 rounded-xl bg-[#1D6CF2] text-white text-xs font-bold hover:bg-[#1558D6] disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors shrink-0 cursor-pointer"
+                    disabled={!aadhaarConsent || faceLoading}
+                    onClick={handleFaceRdAuth}
+                    className="h-12 px-3.5 rounded-xl bg-[#1D6CF2] text-white text-xs font-bold hover:bg-[#1558D6] disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    {sendingOtp ? 'Sending...' : 'Verify'}
+                    <ScanFace className="w-4 h-4" />
+                    {faceLoading ? 'Launching...' : 'Verify Face'}
                   </button>
                 )}
               </div>
@@ -479,8 +687,13 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
                   {fieldErrors.aadhaar}
                 </p>
               )}
+              {fieldErrors.faceAuth && (
+                <p className="mt-1.5 text-[11px] font-semibold text-red-600">
+                  {fieldErrors.faceAuth}
+                </p>
+              )}
 
-              {aadhaar.otpSent && (
+              {aadhaarAuthMethod === 'otp' && aadhaar.otpSent && (
                 <OtpVerificationBox
                   promptText="Enter 6-digit OTP sent to Aadhaar linked Mobile number"
                   otp={aadhaar.otp}
@@ -499,6 +712,34 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
                   onResend={handleSendAadhaarOtp}
                 />
               )}
+
+              {aadhaarAuthMethod === 'face' && faceAuth.verified && (
+                <div className="mt-2.5 rounded-xl border border-[#B8F0CB] bg-[#EAF7EC] px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#0D8A4E] flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      Verified via Aadhaar Face RD
+                      {faceAuth.mode === 'sandbox' ? ' (Sandbox)' : ''}
+                    </p>
+                    {faceAuth.txnId && (
+                      <p className="text-[11px] text-[#0D8A4E]/80 truncate mt-0.5 tabular-nums">
+                        Txn ID: {faceAuth.txnId}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearError('aadhaar');
+                      clearError('faceAuth');
+                      updateFaceAuth({ verified: false, txnId: '', verifiedAt: undefined });
+                    }}
+                    className="text-[11px] font-bold text-[#1D6CF2] hover:underline shrink-0 cursor-pointer"
+                  >
+                    Change Aadhar
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* PAN Number */}
@@ -515,10 +756,10 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
                     id={`${role}-pan`}
                     type="text"
                     maxLength={10}
-                    disabled={!aadhaar.verified}
+                    disabled={!isAadhaarVerified}
                     placeholder={
-                      !aadhaar.verified
-                        ? 'Verify Aadhaar OTP first'
+                      !isAadhaarVerified
+                        ? 'Verify Aadhaar via OTP or Face RD first'
                         : isCoApp
                           ? 'e.g. ABCDE1234F'
                           : 'e.g. FWGPK1201L'
@@ -535,7 +776,7 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
                       );
                     }}
                     onBlur={() => {
-                      if (aadhaar.verified && isValidPan(panNumber) && !panVerified) {
+                      if (isAadhaarVerified && isValidPan(panNumber) && !panVerified) {
                         handleVerifyPan(panNumber);
                       }
                     }}
@@ -551,7 +792,7 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
                 {!panVerified && (
                   <button
                     type="button"
-                    disabled={!aadhaar.verified || !isValidPan(panNumber) || panLoading}
+                    disabled={!isAadhaarVerified || !isValidPan(panNumber) || panLoading}
                     onClick={() => handleVerifyPan()}
                     className="h-12 px-4 rounded-xl bg-[#0A2E6E] text-white text-xs font-bold hover:bg-[#082458] disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed shrink-0 cursor-pointer"
                   >
@@ -559,9 +800,9 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
                   </button>
                 )}
               </div>
-              {!aadhaar.verified && (
+              {!isAadhaarVerified && (
                 <p className="mt-1.5 text-[11px] text-[#64759A]">
-                  Complete Aadhaar OTP verification to unlock PAN Number.
+                  Complete Aadhaar OTP or Face RD verification to unlock PAN Number.
                 </p>
               )}
               {fieldErrors.panNumber && (
@@ -571,22 +812,29 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
               )}
             </div>
 
-            {/* Auto-fetched KYC Fields */}
+            {/* Auto-fetched KYC Fields (read-only / non-editable) */}
             <div className="pt-2 border-t border-[#EEF2F8] space-y-3">
               <div>
-                <label
-                  htmlFor={`${role}-name`}
-                  className="block text-[13px] font-semibold text-[#0F172A] mb-1.5"
-                >
-                  {isCoApp ? 'Co-Applicant Name' : 'Applicant Name'}
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor={`${role}-name`}
+                    className="block text-[13px] font-semibold text-[#0F172A]"
+                  >
+                    {isCoApp ? 'Co-Applicant Name' : 'Applicant Name'}
+                  </label>
+                  {(panVerified || isAadhaarVerified) && Boolean(fullName) && (
+                    <span className="text-[10px] font-semibold text-[#64759A] bg-slate-100 px-2 py-0.5 rounded-full">
+                      Auto-fetched • Locked
+                    </span>
+                  )}
+                </div>
                 <input
                   id={`${role}-name`}
                   type="text"
                   readOnly
                   placeholder="Auto-fetched after PAN verification"
                   value={fullName}
-                  className="apk-field bg-[#F1F5F9] text-[#334155]"
+                  className="apk-field bg-[#F1F5F9] text-[#475467] cursor-not-allowed"
                 />
               </div>
 
@@ -604,7 +852,7 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
                     readOnly
                     placeholder="DD/MM/YYYY"
                     value={dob}
-                    className="apk-field bg-[#F1F5F9] text-[#334155] tabular-nums"
+                    className="apk-field bg-[#F1F5F9] text-[#475467] cursor-not-allowed tabular-nums"
                   />
                 </div>
                 <div>
@@ -614,14 +862,17 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
                   >
                     Gender
                   </label>
-                  <input
+                  <select
                     id={`${role}-gender`}
-                    type="text"
-                    readOnly
-                    placeholder="Auto-fetched"
+                    disabled
                     value={gender}
-                    className="apk-field bg-[#F1F5F9] text-[#334155]"
-                  />
+                    className="apk-field bg-[#F1F5F9] text-[#475467] cursor-not-allowed disabled:opacity-100"
+                  >
+                    <option value="">Select</option>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </select>
                 </div>
               </div>
             </div>
@@ -640,7 +891,7 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
         <div className="apk-cta-dock">
           <button
             type="submit"
-            disabled={!aadhaar.verified || !panVerified}
+            disabled={!isAadhaarVerified || !panVerified}
             className="apk-btn-primary"
           >
             Save &amp; Continue
@@ -648,6 +899,15 @@ export const PersonKycScreen: React.FC<PersonKycScreenProps> = ({
           </button>
         </div>
       </form>
+
+      <CameraCaptureModal
+        open={faceCameraOpen}
+        title={`${isCoApp ? 'Co-Applicant' : 'Applicant'} Aadhaar Face Authentication`}
+        facingMode="user"
+        requireLocation={false}
+        onClose={() => setFaceCameraOpen(false)}
+        onCapture={handleBrowserFaceCapture}
+      />
     </div>
   );
 };
